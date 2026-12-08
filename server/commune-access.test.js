@@ -8,6 +8,8 @@ const {
   nearestAllowedPosition,
   setCommuneBoundariesFromElements,
   clearCommuneBoundaries,
+  loadCommuneBoundaries,
+  parseOSMXml,
   getBoundaryStatus
 } = require('./commune-access');
 
