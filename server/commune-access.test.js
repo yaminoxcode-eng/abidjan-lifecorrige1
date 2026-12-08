@@ -79,3 +79,54 @@ test('the Overpass loader accepts a verified boundary response', async () => {
   assert.equal(getBoundaryStatus().loaded, true);
   clearCommuneBoundaries();
 });
+
+test('the direct OSM XML fallback parses relations, ways and closed rings', async () => {
+  clearCommuneBoundaries();
+  const fixture = boundaryFixture();
+  const makeXml = relationId => {
+    const relation = fixture.find(item => item.type === 'relation' && item.id === relationId);
+    const way = fixture.find(item => item.type === 'way' && item.id === relation.members[0].ref);
+    const nodeIds = [...new Set(way.nodes)];
+    const nodes = fixture.filter(item => item.type === 'node' && nodeIds.includes(item.id));
+    return '<osm version="0.6">' +
+      nodes.map(n => '<node id="' + n.id + '" lat="' + n.lat + '" lon="' + n.lon + '"/>').join('') +
+      '<way id="' + way.id + '">' + way.nodes.map(id => '<nd ref="' + id + '"/>').join('') + '</way>' +
+      '<relation id="' + relation.id + '">' +
+      relation.members.map(m => '<member type="' + m.type + '" ref="' + m.ref + '" role="' + m.role + '"/>').join('') +
+      '</relation></osm>';
+  };
+  const xml = [makeXml(3308306), makeXml(3377835)].join('');
+  const parsed = parseOSMXml(xml);
+  assert.equal(parsed.filter(item => item.type === 'relation').length, 2);
+  assert.equal(setCommuneBoundariesFromElements(parsed), true);
+  assert.equal(communeAtPosition({x:0,z:0}).name, 'Le Plateau');
+  assert.equal(communeAtPosition({x:-2200,z:-2200}).name, 'Adjamé');
+  clearCommuneBoundaries();
+});
+
+test('the direct OSM API fallback loads both commune relation documents', async () => {
+  clearCommuneBoundaries();
+  const fixture = boundaryFixture();
+  const makeXml = relationId => {
+    const relation = fixture.find(item => item.type === 'relation' && item.id === relationId);
+    const way = fixture.find(item => item.type === 'way' && item.id === relation.members[0].ref);
+    const ids = [...new Set(way.nodes)];
+    const nodes = fixture.filter(item => item.type === 'node' && ids.includes(item.id));
+    return '<osm>' + nodes.map(n => '<node id="' + n.id + '" lat="' + n.lat + '" lon="' + n.lon + '"/>').join('') +
+      '<way id="' + way.id + '">' + way.nodes.map(id => '<nd ref="' + id + '"/>').join('') + '</way>' +
+      '<relation id="' + relation.id + '">' +
+      relation.members.map(m => '<member type="' + m.type + '" ref="' + m.ref + '" role="' + m.role + '"/>').join('') +
+      '</relation></osm>';
+  };
+  const loaded = await loadCommuneBoundaries({
+    endpoints: [],
+    silent: true,
+    fetchImpl: async url => {
+      const relationId = Number(String(url).match(/relation\/(\d+)\/full/)[1]);
+      return {ok:true,text:async()=>makeXml(relationId)};
+    }
+  });
+  assert.equal(loaded, true);
+  assert.equal(getBoundaryStatus().source, 'openstreetmap');
+  clearCommuneBoundaries();
+});
