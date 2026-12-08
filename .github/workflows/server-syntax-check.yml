@@ -5,9 +5,12 @@ on:
     branches:
       - staging/multiplayer-free-tier
       - feature/persistent-life-systems-v150
+      - refonte/complete-game-v2-integrated
   pull_request:
     branches:
       - main
+      - feature/persistent-life-systems-v150
+      - refonte/complete-game-v2-integrated
 
 jobs:
   syntax-and-tests:
@@ -19,5 +22,20 @@ jobs:
           node-version: 20
       - name: Check server JavaScript syntax
         run: node --check server/server.js
+      - name: Check client JavaScript syntax
+        run: |
+          node --check client/commune-access.js
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const html = fs.readFileSync('client/index.html', 'utf8');
+          const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)];
+          let checked = 0;
+          for (const match of scripts) {
+            if (!match[1].trim()) continue;
+            new Function(match[1]);
+            checked++;
+          }
+          console.log('Inline scripts checked:', checked);
+          NODE
       - name: Run spatial zone unit tests
         run: node --test server/*.test.js
