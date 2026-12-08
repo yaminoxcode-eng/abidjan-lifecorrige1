@@ -911,7 +911,10 @@ async function abjPlayerSystemsRequest(path,options={}){
  const phone=normalizeIvorianMobile(activeGameAccount),token=phone?safeGet('abj-online-token:'+phone):null;
  if(!phone||!token)throw new Error('Connecte-toi pour synchroniser tes services.');
  const base=String(window.ABJ_ONLINE_SERVER||'').replace(/\/$/,'');
- const response=await fetch(base+path,{...options,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...(options.headers||{})},cache:'no-store'});
+ const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),10000);
+ let response;
+ try{response=await fetch(base+path,{...options,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...(options.headers||{})},cache:'no-store',signal:controller.signal});}
+ finally{clearTimeout(timeout);}
  const data=await response.json().catch(()=>({}));
  if(!response.ok)throw new Error(data.error||'Synchronisation impossible.');
  return data;
@@ -1440,7 +1443,25 @@ async function activateGameAccount(phone){
   creatorVerifiedPhone=null;creatorRoleVerified=false;
   const accountOverlay=document.getElementById('accountOverlay');
   if(accountOverlay){accountOverlay.classList.remove('open');accountOverlay.style.display='none';}
-  try{const token=safeGet('abj-online-token:'+canonical),base=String(window.ABJ_ONLINE_SERVER||'').replace(/\/$/,'');if(token){const check=await fetch(base+'/api/account/role',{headers:{Authorization:'Bearer '+token},cache:'no-store'});const result=await check.json().catch(()=>({}));creatorRoleVerified=!!(check.ok&&result.creator===true);creatorVerifiedPhone=creatorRoleVerified?canonical:null;}}catch(error){console.warn('Vérification des privilèges du compte impossible :',error);}
+  // La vérification du rôle ne doit jamais retarder l'entrée dans la ville.
+  const __roleToken=safeGet('abj-online-token:'+canonical);
+  if(__roleToken){
+    const __roleController=new AbortController();
+    const __roleTimeout=setTimeout(()=>__roleController.abort(),5000);
+    fetch(String(window.ABJ_ONLINE_SERVER||'').replace(/\/$/,'')+'/api/account/role',{
+      headers:{Authorization:'Bearer '+__roleToken},cache:'no-store',signal:__roleController.signal
+    }).then(async check=>({ok:check.ok,data:await check.json().catch(()=>({}))}))
+      .then(({ok,data})=>{
+        if(activeGameAccount!==canonical)return;
+        creatorRoleVerified=!!(ok&&data.creator===true);
+        creatorVerifiedPhone=creatorRoleVerified?canonical:null;
+        document.body.classList.toggle('abj-creator-account',creatorRoleVerified);
+        const badge=document.getElementById('creatorTitleBadge');
+        if(badge)badge.style.display=creatorRoleVerified?'inline-flex':'none';
+        if(creatorRoleVerified&&gameStarted){applyCreatorPrivileges();saveLifeProgress(false);}
+      }).catch(error=>console.warn('Vérification des privilèges du compte différée :',error))
+      .finally(()=>clearTimeout(__roleTimeout));
+  }
   const oldKeys=Object.keys(readGameAccounts()).filter(k=>normalizeIvorianMobile(k)===canonical);
   const saveKey='abidjan-life-life-v1:'+canonical;
   if(!safeGet(saveKey)){
@@ -1449,7 +1470,13 @@ async function activateGameAccount(phone){
       if(oldSave){safeSet(saveKey,oldSave);break;}
     }
   }
-  activeGameAccount=canonical;LIFE_SAVE_KEY=saveKey;await syncAbjPlayerSystems();document.body.classList.toggle('abj-creator-account',creatorRoleVerified);const creatorBadge=document.getElementById('creatorTitleBadge');if(creatorBadge)creatorBadge.style.display=creatorRoleVerified?'inline-flex':'none';
+  activeGameAccount=canonical;LIFE_SAVE_KEY=saveKey;
+  // La synchronisation des services (téléphone, factures, appareils) se fait en arrière-plan.
+  // Une panne ou un réveil lent du serveur ne doit pas bloquer le démarrage du monde.
+  syncAbjPlayerSystems().catch(error=>console.warn('Synchronisation différée :',error));
+  document.body.classList.toggle('abj-creator-account',creatorRoleVerified);
+  const creatorBadge=document.getElementById('creatorTitleBadge');
+  if(creatorBadge)creatorBadge.style.display=creatorRoleVerified?'inline-flex':'none';
   document.getElementById('accountOverlay').classList.remove('open');
   // Sauvegarde existante : reprendre la partie sans repasser par le créateur.
   let hasSave=false;
