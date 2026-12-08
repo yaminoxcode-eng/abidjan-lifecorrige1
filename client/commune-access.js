@@ -187,7 +187,7 @@
       if(kind==='road'){
         for(let i=1;i<pts.length;i++){
           const a=pts[i-1],b=pts[i];
-          if(!isAllowed(a.x,a.z)||!isAllowed(b.x,b.z)||!isAllowed((a.x+b.x)/2,(a.z+b.z)/2))return false;
+          if(!isOpenWorld(a.x,a.z)||!isOpenWorld(b.x,b.z)||!isOpenWorld((a.x+b.x)/2,(a.z+b.z)/2))return false;
         }
         return true;
       }
@@ -288,12 +288,12 @@
   wrap('buildOSMTransitRoutes',(original,ctx,args)=>{
     const result=original.apply(ctx,args);
     if(typeof osmTransitRoutes!=='undefined')filterInPlace(osmTransitRoutes,r=>r&&Array.isArray(r.points)&&pathInsideOpenWorld(r.points));
-    if(typeof transportStops!=='undefined')filterInPlace(transportStops,s=>s&&isAllowed(s.x,s.z));
+    if(typeof transportStops!=='undefined')filterInPlace(transportStops,s=>s&&isOpenWorld(s.x,s.z));
     return result;
   });
   wrap('buildTrafficGraph',(original,ctx,args)=>{
     filterInPlace(osmRoadSegments,s=>s&&s.a&&s.b&&isOpenWorld(s.a.x,s.a.z)&&isOpenWorld(s.b.x,s.b.z)&&isOpenWorld((s.a.x+s.b.x)/2,(s.a.z+s.b.z)/2));
-    filterInPlace(trafficRoadSegments,s=>s&&s.a&&s.b&&isAllowed(s.a.x,s.a.z)&&isAllowed(s.b.x,s.b.z)&&isAllowed((s.a.x+s.b.x)/2,(s.a.z+s.b.z)/2));
+    filterInPlace(trafficRoadSegments,s=>s&&s.a&&s.b&&isOpenWorld(s.a.x,s.a.z)&&isOpenWorld(s.b.x,s.b.z)&&isOpenWorld((s.a.x+s.b.x)/2,(s.a.z+s.b.z)/2));
     return original.apply(ctx,args);
   });
   wrap('createNPCs',(original,ctx,args)=>{
@@ -332,7 +332,7 @@
     const before=new Map((npcs||[]).map(n=>[n,{x:n.position.x,y:n.position.y,z:n.position.z}]));
     const result=original.apply(ctx,args);
     for(const npc of npcs||[]){
-      if(!npc||!npc.position||isAllowed(npc.position.x,npc.position.z))continue;
+      if(!npc||!npc.position||isOpenWorld(npc.position.x,npc.position.z))continue;
       const p=before.get(npc);
       if(p)npc.position.set(p.x,p.y,p.z);
       else {const safe=safePosition(player?.position.x||0,player?.position.z||-1200);npc.position.set(safe.x,terrainHeight(safe.x,safe.z)+.02,safe.z);}
@@ -344,7 +344,7 @@
     const before=new Map((vehicles||[]).map(v=>[v,{x:v.position.x,y:v.position.y,z:v.position.z}]));
     const result=original.apply(ctx,args);
     for(const vehicle of vehicles||[]){
-      if(!vehicle||!vehicle.position||isAllowed(vehicle.position.x,vehicle.position.z))continue;
+      if(!vehicle||!vehicle.position||isOpenWorld(vehicle.position.x,vehicle.position.z))continue;
       const p=before.get(vehicle);
       if(p)vehicle.position.set(p.x,p.y,p.z);
       else {vehicle.visible=false;}
