@@ -2360,7 +2360,7 @@ async function abjWriteOSMCache(data){
 
 async function loadAbidjanOSM() {
   const b = ABIDJAN_BBOX;
-  const query = `[out:json][timeout:90];(way[highway](${b.south},${b.west},${b.north},${b.east});way[building](${b.south},${b.west},${b.north},${b.east});way[natural=water](${b.south},${b.west},${b.north},${b.east});way[waterway=riverbank](${b.south},${b.west},${b.north},${b.east});way[natural=beach](${b.south},${b.west},${b.north},${b.east});way[leisure=park](${b.south},${b.west},${b.north},${b.east});relation[natural=water](${b.south},${b.west},${b.north},${b.east});relation[waterway=riverbank](${b.south},${b.west},${b.north},${b.east});node[shop](${b.south},${b.west},${b.north},${b.east});node[amenity](${b.south},${b.west},${b.north},${b.east});node[office](${b.south},${b.west},${b.north},${b.east});node[tourism](${b.south},${b.west},${b.north},${b.east});node[public_transport](${b.south},${b.west},${b.north},${b.east});node[highway=bus_stop](${b.south},${b.west},${b.north},${b.east});relation[route=bus](${b.south},${b.west},${b.north},${b.east}););out body;>;out skel qt;`;
+  const query = `[out:json][timeout:90];(way[highway](${b.south},${b.west},${b.north},${b.east});way[building](${b.south},${b.west},${b.north},${b.east});way[natural=water](${b.south},${b.west},${b.north},${b.east});way[waterway=riverbank](${b.south},${b.west},${b.north},${b.east});way[natural=beach](${b.south},${b.west},${b.north},${b.east});way[leisure=park](${b.south},${b.west},${b.north},${b.east});relation[natural=water](${b.south},${b.west},${b.north},${b.east});relation[waterway=riverbank](${b.south},${b.west},${b.north},${b.east});relation(id:3377835,3308306);node[shop](${b.south},${b.west},${b.north},${b.east});node[amenity](${b.south},${b.west},${b.north},${b.east});node[office](${b.south},${b.west},${b.north},${b.east});node[tourism](${b.south},${b.west},${b.north},${b.east});node[public_transport](${b.south},${b.west},${b.north},${b.east});node[highway=bus_stop](${b.south},${b.west},${b.north},${b.east});relation[route=bus](${b.south},${b.west},${b.north},${b.east}););out body;>;out skel qt;`;
   let data = null;
   let loadedFromCache = false;
   // Une copie locale récente évite de retélécharger toute la carte des 13 communes à chaque connexion.
@@ -2369,7 +2369,8 @@ async function loadAbidjanOSM() {
       abjReadOSMCache(),
       new Promise(resolve=>setTimeout(()=>resolve(null),1000))
     ]);
-    if(cached&&cached.data&&Array.isArray(cached.data.elements)&&Date.now()-Number(cached.savedAt||0)<60*24*60*60*1000){
+    const cachedHasCommuneBoundaries=!!(cached&&cached.data&&Array.isArray(cached.data.elements)&&[3308306,3377835].every(id=>cached.data.elements.some(e=>e&&e.type==='relation'&&Number(e.id)===id)));
+    if(cached&&cached.data&&Array.isArray(cached.data.elements)&&cachedHasCommuneBoundaries&&Date.now()-Number(cached.savedAt||0)<60*24*60*60*1000){
       data=cached.data;loadedFromCache=true;
       const status=document.getElementById('mapStatus');if(status)status.textContent='Carte d’Abidjan restaurée depuis le cache local…';
     }
@@ -2423,8 +2424,12 @@ async function loadAbidjanOSM() {
   if (!data.elements.some(e => e.type === 'way' && e.tags && (e.tags.highway || e.tags.building))) throw new Error('Les données reçues ne contiennent ni routes ni bâtiments');
   const nodes = new Map(); data.elements.filter(e => e.type === 'node').forEach(n => nodes.set(n.id, geoToWorld(n.lat,n.lon)));
   const ways = data.elements.filter(e => e.type === 'way');
-  const roadWays = ways.filter(w => w.tags && w.tags.highway);
-  const buildingWays = ways.filter(w => w.tags && w.tags.building);
+  const roadWaysRaw = ways.filter(w => w.tags && w.tags.highway);
+  const buildingWaysRaw = ways.filter(w => w.tags && w.tags.building);
+  const communeAccess = window.ABJ_COMMUNE_ACCESS;
+  if(communeAccess) communeAccess.setBoundariesFromOSM(data.elements);
+  const roadWays = communeAccess ? communeAccess.filterWays(roadWaysRaw,nodes,'road') : roadWaysRaw;
+  const buildingWays = communeAccess ? communeAccess.filterWays(buildingWaysRaw,nodes,'building') : buildingWaysRaw;
   const waterWays = ways.filter(w => w.tags && (w.tags.natural === 'water' || w.tags.waterway === 'riverbank' || w.tags.natural === 'beach' || w.tags.leisure === 'park'));
   const waysById=new Map(ways.map(w=>[w.id,w]));
   for(const rel of data.elements.filter(e=>e.type==='relation'&&e.tags&&(e.tags.natural==='water'||e.tags.waterway==='riverbank'))){
