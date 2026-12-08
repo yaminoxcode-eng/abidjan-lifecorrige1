@@ -5,9 +5,11 @@ on:
     branches:
       - staging/multiplayer-free-tier
       - feature/persistent-life-systems-v150
+      - refonte/complete-game-v2-integrated
   pull_request:
     branches:
       - main
+      - refonte/complete-game-v2-integrated
 
 jobs:
   syntax-and-tests:
