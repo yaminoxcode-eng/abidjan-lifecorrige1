@@ -8,13 +8,33 @@ const jwt = require('jsonwebtoken');
 const { Server } = require('socket.io');
 const crypto = require('crypto');
 const { multiplayerZone, multiplayerZoneRooms } = require('./spatial-zones');
-const { isAllowedPosition, nearestAllowedPosition } = require('./commune-access');
+const { isAllowedPosition, nearestAllowedPosition, loadCommuneBoundaries, getBoundaryStatus } = require('./commune-access');
 const { COMMUNES, normalizeIdentity, calculateAge } = require('./account-identity');
 const { registerPlayerSystems } = require('./player-systems');
 
 const PORT = Number(process.env.PORT || 10000);
-const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(48).toString('hex');
-const CLIENT_ORIGINS = (process.env.CLIENT_ORIGINS || '*').split(',').map(s => s.trim()).filter(Boolean);
+const JWT_SECRET = String(process.env.JWT_SECRET || '').trim();
+if (JWT_SECRET.length < 48) throw new Error('JWT_SECRET absent ou trop court : configure une clé stable de 48 caractères minimum sur Render.');
+const CLIENT_ORIGINS = (process.env.CLIENT_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
+const EXACT_CLIENT_ORIGINS = new Set(CLIENT_ORIGINS.filter(origin => origin !== '*'));
+function isAllowedClientOrigin(origin) {
+  if (!origin) return true;
+  if (EXACT_CLIENT_ORIGINS.has(origin)) return true;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'abidjan-life.pages.dev' || host.endsWith('.abidjan-life.pages.dev')) return true;
+    if (host === 'abidjan-life.vercel.app') return true;
+    if (/^abidjan-life-(?:git-[a-z0-9-]+|[a-z0-9]+)-af-gamer-ci\\.vercel\\.app$/.test(host)) return true;
+    return false;
+  } catch (_) {
+    return false;
+  }
+}
+function corsOrigin(origin, callback) {
+  callback(null, isAllowedClientOrigin(origin));
+}
 const UPDATE_ADMIN_TOKEN = process.env.UPDATE_ADMIN_TOKEN || '';
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
 const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-6.2-astra';
@@ -49,7 +69,7 @@ const server = http.createServer(app);
 
 const io = new Server(server, {
   cors: {
-    origin: CLIENT_ORIGINS.includes('*') ? '*' : CLIENT_ORIGINS,
+    origin: corsOrigin,
     methods: ['GET', 'POST']
   },
   transports: ['websocket', 'polling'],
@@ -58,7 +78,7 @@ const io = new Server(server, {
 });
 
 app.use(helmet({ crossOriginResourcePolicy: false }));
-app.use(cors({ origin: CLIENT_ORIGINS.includes('*') ? true : CLIENT_ORIGINS }));
+app.use(cors({ origin: corsOrigin }));
 app.use(express.json({ limit: '64kb' }));
 
 // Les comptes actifs sont en mémoire et persistés dans Supabase.
@@ -1775,7 +1795,11 @@ function clamp(v, min = 0, max = 100) {
 registerPlayerSystems(app, { auth, accounts, supabaseRequest, persistAccount, persistentStorageEnabled });
 
 loadPersistentAccounts()
-  .then(() => loadPersistentWorld())
+  .then(async () => {
+    await Promise.all([loadPersistentWorld(), loadCommuneBoundaries()]);
+    const boundaryStatus = getBoundaryStatus();
+    console.log('Contrôle géographique :', boundaryStatus.source, boundaryStatus.loaded ? 'Plateau + Adjamé' : 'mode de secours');
+  })
   .then(() => {
     server.listen(PORT, '0.0.0.0', () => {
       console.log(`Abidjan Life Online listening on ${PORT}`);
@@ -1783,6 +1807,6 @@ loadPersistentAccounts()
     });
   })
   .catch(error => {
-    console.error('Impossible de charger les comptes Supabase :', error.message);
+    console.error('Initialisation du serveur impossible :', error.message);
     process.exit(1);
   });
