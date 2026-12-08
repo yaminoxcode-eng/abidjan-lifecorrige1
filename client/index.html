@@ -1037,6 +1037,30 @@ function showAccountStatus(msg, isError){
   status.style.color=isError?'#ffb4a8':'#ffe0a0';
   try{status.scrollIntoView({block:'nearest',behavior:'smooth'});}catch(e){window.__abjErr&&window.__abjErr(e)}
 }
+async function waitForAccountServer(api){
+  const started=Date.now();
+  let attempt=0,lastError=null;
+  while(Date.now()-started<90000){
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),10000);
+    try{
+      const response=await fetch(api+'/health?wake='+Date.now(),{method:'GET',cache:'no-store',signal:controller.signal});
+      if(response.ok){
+        const health=await response.json().catch(()=>({}));
+        if(health.ok===true||health.status==='ok')return true;
+        lastError=new Error('Réponse de santé invalide');
+      }else lastError=new Error('HTTP '+response.status);
+    }catch(error){lastError=error;}
+    finally{clearTimeout(timeout);}
+    attempt++;
+    const elapsed=Math.round((Date.now()-started)/1000);
+    showAccountStatus('Réveil du serveur… veuillez patienter ('+elapsed+' s / 90 s). Tes identifiants ne sont pas encore envoyés.',false);
+    await new Promise(resolve=>setTimeout(resolve,Math.min(5000,1500+attempt*500)));
+  }
+  console.warn('Le serveur de compte ne s’est pas réveillé en 90 secondes :',lastError);
+  showAccountStatus('Le serveur met trop de temps à démarrer. Aucune connexion ni création de compte n’a été envoyée. Réessaie dans un instant.',true);
+  return false;
+}
 async function accountContinue(){
   const status=document.getElementById('accountStatus');
   const cont=document.getElementById('accountContinue');
@@ -1051,14 +1075,16 @@ async function accountContinue(){
     if(!pass){showAccountStatus('Entre ton mot de passe.', true);return;}
     const localAccount=findGameAccount(accounts,phone);
     const api=window.ABJ_ONLINE_SERVER.replace(/\/$/,'');
+    if(!await waitForAccountServer(api))return;
     let response=null,data={},loginNetworkError=null;
-    for(let attempt=0;attempt<3;attempt++){
+    try{
+      const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),30000);
       try{
-        response=await fetch(api+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,password:pass}),cache:'no-store'});
-        data=await response.json().catch(()=>({}));loginNetworkError=null;break;
-      }catch(error){loginNetworkError=error;if(attempt<2)await new Promise(resolve=>setTimeout(resolve,1000*(attempt+1)));}
-    }
-    if(loginNetworkError){showAccountStatus('Le serveur de connexion est momentanément injoignable. Ton compte et ta sauvegarde ne sont pas modifiés. Réessaie dans quelques instants.',true);return;}
+        response=await fetch(api+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,password:pass}),cache:'no-store',signal:controller.signal});
+        data=await response.json().catch(()=>({}));
+      }finally{clearTimeout(timeout);}
+    }catch(error){loginNetworkError=error;}
+    if(loginNetworkError){showAccountStatus('La réponse du serveur de connexion a été interrompue. Aucune nouvelle tentative automatique n’est envoyée. Vérifie ta connexion puis réessaie avec les mêmes identifiants.',true);return;}
 
     if(!response.ok && response.status===401 && localAccount){
       const legacyHash=await passwordDigest(pass);
@@ -1122,29 +1148,30 @@ async function accountContinue(){
     const confirm=document.getElementById('accountPasswordConfirm').value;
     if(pass!==confirm){showAccountStatus('Les deux mots de passe ne correspondent pas.',true);return;}
     const api=String(window.ABJ_ONLINE_SERVER||'').replace(/\/$/,'');
-    let response,data,registrationError=null;
+    if(!await waitForAccountServer(api))return;
+    let response=null,data={},registrationError=null;
     const registerBody=JSON.stringify({phone,password:pass,email});
-    // Render peut mettre quelques secondes à réveiller son serveur gratuit.
-    // On retente les erreurs réseau et 502/503/504 avant d'abandonner l'inscription.
-    for(let attempt=0;attempt<3;attempt++){
+    // Une seule création est envoyée après réveil confirmé : ne jamais rejouer un POST d'inscription.
+    try{
+      const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),30000);
       try{
-        response=await fetch(api+'/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:registerBody,cache:'no-store'});
+        response=await fetch(api+'/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:registerBody,cache:'no-store',signal:controller.signal});
         data=await response.json().catch(()=>({}));
-        registrationError=null;
-        if([502,503,504].includes(response.status)&&attempt<2){
-          await new Promise(resolve=>setTimeout(resolve,1000*(attempt+1)));
-          continue;
-        }
-        break;
-      }catch(error){
-        registrationError=error;
-        if(attempt<2)await new Promise(resolve=>setTimeout(resolve,1200*(attempt+1)));
-      }
-    }
+      }finally{clearTimeout(timeout);}
+    }catch(error){registrationError=error;}
     if(registrationError){
-      console.warn('Réponse de création de compte interrompue après plusieurs tentatives, vérification de la session…',registrationError);
-      try{response=await fetch(api+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,password:pass}),cache:'no-store'});data=await response.json().catch(()=>({}));}
-      catch(verificationError){console.error('Connexion après création interrompue:',verificationError);showAccountStatus('Le serveur ne répond pas encore. Attends quelques secondes puis réessaie avec les mêmes identifiants.',true);return;}
+      console.warn('Réponse de création interrompue ; vérification par connexion sans renvoyer l’inscription.',registrationError);
+      try{
+        const checkController=new AbortController(),checkTimeout=setTimeout(()=>checkController.abort(),30000);
+        try{
+          response=await fetch(api+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,password:pass}),cache:'no-store',signal:checkController.signal});
+          data=await response.json().catch(()=>({}));
+        }finally{clearTimeout(checkTimeout);}
+      }catch(verificationError){
+        console.error('Vérification de création indisponible:',verificationError);
+        showAccountStatus('La réponse de création est incertaine. Ne recrée pas le compte : attends un instant puis essaie « Se connecter » avec les mêmes identifiants.',true);
+        return;
+      }
     }else if(response&&response.status===409){
       // La première réponse a pu se perdre après la création : on tente la connexion.
       try{const loginResponse=await fetch(api+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,password:pass}),cache:'no-store'});const loginData=await loginResponse.json().catch(()=>({}));if(loginResponse.ok&&loginData.token){response=loginResponse;data=loginData;}}
@@ -8007,7 +8034,7 @@ const oldOpen=window.openPhoneApp;window.openPhoneApp=function(app){if(app==='ya
 <script>
 // ABIDJAN LIFE — mises à jour et multijoueur.
 window.ABJ_BUILD_VERSION = window.ABJ_BUILD_VERSION || '1.50.0';
-window.ABJ_ONLINE_SERVER = window.ABJ_ONLINE_SERVER || 'https://abidjan-life-v150-preview.onrender.com';
+window.ABJ_ONLINE_SERVER = window.ABJ_ONLINE_SERVER || 'https://abidjan-lifecorrige1.onrender.com';
 (function(){
  'use strict';
  const api=()=>window.ABJ_ONLINE_SERVER.replace(/\/$/,'');
