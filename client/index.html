@@ -1437,6 +1437,8 @@ async function activateGameAccount(phone){
   const canonical=normalizeIvorianMobile(phone);
   if(!canonical){showAccountStatus('Numéro mobile ivoirien invalide.', true);return;}
   creatorVerifiedPhone=null;creatorRoleVerified=false;
+  const accountOverlay=document.getElementById('accountOverlay');
+  if(accountOverlay){accountOverlay.classList.remove('open');accountOverlay.style.display='none';}
   try{const token=safeGet('abj-online-token:'+canonical),base=String(window.ABJ_ONLINE_SERVER||'').replace(/\/$/,'');if(token){const check=await fetch(base+'/api/account/role',{headers:{Authorization:'Bearer '+token},cache:'no-store'});const result=await check.json().catch(()=>({}));creatorRoleVerified=!!(check.ok&&result.creator===true);creatorVerifiedPhone=creatorRoleVerified?canonical:null;}}catch(error){console.warn('Vérification des privilèges du compte impossible :',error);}
   const oldKeys=Object.keys(readGameAccounts()).filter(k=>normalizeIvorianMobile(k)===canonical);
   const saveKey='abidjan-life-life-v1:'+canonical;
@@ -1466,7 +1468,7 @@ async function activateGameAccount(phone){
     try{openCharacterCreator();}
     catch(err){
       console.error(err);
-      const o=document.getElementById('accountOverlay'); if(o) o.classList.add('open');
+      const o=document.getElementById('accountOverlay'); if(o){o.classList.add('open');o.style.display='flex';}
       showAccountStatus('Compte créé, mais la création de personnage a échoué : '+(err&&err.message?err.message:String(err)), true);
     }
   }
