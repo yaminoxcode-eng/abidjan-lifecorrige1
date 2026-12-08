@@ -14,6 +14,22 @@ const { registerPlayerSystems } = require('./player-systems');
 const PORT = Number(process.env.PORT || 10000);
 const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(48).toString('hex');
 const CLIENT_ORIGINS = (process.env.CLIENT_ORIGINS || '*').split(',').map(s => s.trim()).filter(Boolean);
+// Autoriser les aperçus Cloudflare Pages du jeu, même lorsque CLIENT_ORIGINS
+// contient encore uniquement l'URL de production. Les autres domaines restent refusés.
+function isAllowedClientOrigin(origin) {
+  if (!origin || CLIENT_ORIGINS.includes('*') || CLIENT_ORIGINS.includes(origin)) return true;
+  try {
+    const url = new URL(origin);
+    return url.protocol === 'https:' &&
+      (url.hostname === 'abidjan-life.pages.dev' ||
+       /^[a-z0-9-]+\\.abidjan-life\\.pages\\.dev$/i.test(url.hostname));
+  } catch {
+    return false;
+  }
+}
+function corsOrigin(origin, callback) {
+  callback(null, isAllowedClientOrigin(origin));
+}
 const UPDATE_ADMIN_TOKEN = process.env.UPDATE_ADMIN_TOKEN || '';
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
 const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-6.2-astra';
@@ -48,7 +64,7 @@ const server = http.createServer(app);
 
 const io = new Server(server, {
   cors: {
-    origin: CLIENT_ORIGINS.includes('*') ? '*' : CLIENT_ORIGINS,
+    origin: corsOrigin,
     methods: ['GET', 'POST']
   },
   transports: ['websocket', 'polling'],
@@ -57,7 +73,7 @@ const io = new Server(server, {
 });
 
 app.use(helmet({ crossOriginResourcePolicy: false }));
-app.use(cors({ origin: CLIENT_ORIGINS.includes('*') ? true : CLIENT_ORIGINS }));
+app.use(cors({ origin: corsOrigin }));
 app.use(express.json({ limit: '64kb' }));
 
 // Les comptes actifs sont en mémoire et persistés dans Supabase.
