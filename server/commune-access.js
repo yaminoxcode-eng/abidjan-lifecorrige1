@@ -172,24 +172,24 @@ function parseOSMXml(xml) {
   const elements = [];
   const parseAttributes = source => {
     const attrs = {};
-    for (const match of source.matchAll(/([a-zA-Z_:][\\w:.-]*)="([^"]*)"/g)) attrs[match[1]] = match[2];
+    for (const match of source.matchAll(/([a-zA-Z_:][\w:.-]*)="([^"]*)"/g)) attrs[match[1]] = match[2];
     return attrs;
   };
-  for (const match of xml.matchAll(/<node\\b([^>]*?)\\/>/g)) {
+  for (const match of xml.matchAll(/<node\b([^>]*?)\/>/g)) {
     const attrs = parseAttributes(match[1]);
     if (attrs.id && attrs.lat && attrs.lon) elements.push({
       type: 'node', id: Number(attrs.id), lat: Number(attrs.lat), lon: Number(attrs.lon)
     });
   }
-  for (const match of xml.matchAll(/<way\\b([^>]*)>([\\s\\S]*?)<\\/way>/g)) {
+  for (const match of xml.matchAll(/<way\b([^>]*)>([\s\S]*?)<\/way>/g)) {
     const attrs = parseAttributes(match[1]);
-    const nodes = [...match[2].matchAll(/<nd\\b([^>]*?)\\/>/g)]
+    const nodes = [...match[2].matchAll(/<nd\b([^>]*?)\/>/g)]
       .map(item => Number(parseAttributes(item[1]).ref)).filter(Number.isFinite);
     if (attrs.id && nodes.length) elements.push({ type: 'way', id: Number(attrs.id), nodes });
   }
-  for (const match of xml.matchAll(/<relation\\b([^>]*)>([\\s\\S]*?)<\\/relation>/g)) {
+  for (const match of xml.matchAll(/<relation\b([^>]*)>([\s\S]*?)<\/relation>/g)) {
     const attrs = parseAttributes(match[1]);
-    const members = [...match[2].matchAll(/<member\\b([^>]*?)\\/>/g)].map(item => {
+    const members = [...match[2].matchAll(/<member\b([^>]*?)\/>/g)].map(item => {
       const member = parseAttributes(item[1]);
       return { type: member.type, ref: Number(member.ref), role: member.role || '' };
     }).filter(item => item.type && Number.isFinite(item.ref));
@@ -270,5 +270,6 @@ module.exports = {
   setCommuneBoundariesFromElements,
   clearCommuneBoundaries,
   loadCommuneBoundaries,
+  parseOSMXml,
   getBoundaryStatus
 };
