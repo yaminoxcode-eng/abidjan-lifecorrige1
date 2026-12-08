@@ -402,29 +402,38 @@ button,input,select{font:inherit}
 }
 </style>
 <script>
-/* ABJ_START_BUTTON_CAPTURE_GUARD — placé avant les scripts du jeu pour garantir le clic. */
+/* ABJ_START_BUTTON_CAPTURE_GUARD — ouverture directe et fiable du formulaire d'inscription. */
 (function(){
   document.addEventListener('click',function(event){
-    const target=event.target;
-    const button=target&&target.closest?target.closest('#startBtn'):null;
+    const button=event.target&&event.target.closest?event.target.closest('#startBtn'):null;
     if(!button)return;
-    event.preventDefault();
-    event.stopPropagation();
+    event.preventDefault();event.stopPropagation();
     if(event.stopImmediatePropagation)event.stopImmediatePropagation();
-    const overlay=document.getElementById('accountOverlay');
-    const status=document.getElementById('accountStatus');
+    const byId=id=>document.getElementById(id);
+    const overlay=byId('accountOverlay'),login=byId('accountLoginFields'),register=byId('accountRegisterFields');
+    const title=byId('accountTitle'),intro=byId('accountIntro'),status=byId('accountStatus');
     try{
       if(typeof window.openAccountGate==='function')window.openAccountGate();
       else if(typeof openAccountGate==='function')openAccountGate();
-      else throw new Error('Module de compte indisponible');
       if(typeof window.openRegisterFlow==='function')window.openRegisterFlow();
       else if(typeof openRegisterFlow==='function')openRegisterFlow();
-      else throw new Error('Formulaire d’inscription indisponible');
-      if(overlay)overlay.classList.add('open');
-      if(status)status.textContent='Renseigne ton numéro mobile ivoirien et les informations demandées pour créer ton compte.';
+      if(typeof accountFlow!=='undefined')accountFlow='registerInfo';
+      if(overlay){overlay.classList.add('open');overlay.style.display='flex';overlay.style.zIndex='100010';}
+      if(title)title.textContent='Créer ton compte';
+      if(intro)intro.textContent='Renseigne tes informations pour créer ton compte. Tu choisiras ton mot de passe à l’étape suivante.';
+      if(login)login.style.display='block';
+      if(register)register.style.display='block';
+      const pass=byId('accountPassword'),passLabel=document.querySelector('label[for="accountPassword"]'),toggle=byId('togglePassword');
+      [pass,passLabel,toggle].forEach(el=>{if(el)el.style.display='none';});
+      const confirm=byId('accountConfirmWrap');if(confirm)confirm.style.display='none';
+      const continueBtn=byId('accountContinue');if(continueBtn){continueBtn.style.display='block';continueBtn.textContent='Continuer';continueBtn.disabled=false;}
+      const forgot=byId('accountForgot'),switchBtn=byId('accountSwitchRegister'),back=byId('accountBack');
+      if(forgot)forgot.style.display='none';if(switchBtn)switchBtn.style.display='none';if(back)back.style.display='inline-block';
+      if(status)status.textContent='Renseigne ton numéro, ton prénom, ton nom, ton pseudo, ta date et ta commune de naissance, puis appuie sur « Continuer ».';
+      const card=byId('accountCard');if(card)card.scrollTop=0;
     }catch(error){
-      if(overlay)overlay.classList.add('open');
-      if(status)status.textContent='Le formulaire n’a pas pu être initialisé : '+String(error&&error.message||error);
+      if(overlay){overlay.classList.add('open');overlay.style.display='flex';}
+      if(status)status.textContent='Impossible d’ouvrir le formulaire : '+String(error&&error.message||error);
       console.error('[ABJ] Ouverture inscription impossible',error);
     }
   },true);
@@ -611,72 +620,59 @@ button,input,select{font:inherit}
 </div>
 
 <script id="abj-account-menu-bootstrap">
-/* Menu de compte autonome : les deux boutons d'accueil ouvrent toujours le bon écran. */
+/* Menu de compte centralisé : chaque écran rétablit explicitement ses champs. */
 (function(){
   function byId(id){return document.getElementById(id);}
   function showStatus(message){
     var el=byId('accountStatus');
     if(el){el.textContent=message;el.style.color='#ffe0a0';}
   }
+  function setVisible(el,visible,display){if(el)el.style.display=visible?(display||''):'none';}
   function openMode(mode){
-    var overlay=byId('accountOverlay');
-    if(!overlay)return;
-    overlay.classList.add('open');
-    overlay.style.display='flex';
-    overlay.style.zIndex='100010';
+    var overlay=byId('accountOverlay');if(!overlay)return;
+    overlay.classList.add('open');overlay.style.display='flex';overlay.style.zIndex='100010';
     var title=byId('accountTitle'),intro=byId('accountIntro');
     var login=byId('accountLoginFields'),register=byId('accountRegisterFields');
     var confirm=byId('accountConfirmWrap'),continueBtn=byId('accountContinue');
     var forgot=byId('accountForgot'),switchBtn=byId('accountSwitchRegister'),back=byId('accountBack');
+    var pass=byId('accountPassword'),passLabel=document.querySelector('label[for="accountPassword"]'),toggle=byId('togglePassword');
     if(mode==='register'){
       if(title)title.textContent='Créer ton compte';
-      if(intro)intro.textContent='Renseigne tes informations pour créer ton compte et commencer à jouer.';
-      if(login)login.style.display='block';
-      if(register)register.style.display='block';
-      if(confirm)confirm.style.display='block';
-      if(forgot)forgot.style.display='none';
-      if(switchBtn)switchBtn.style.display='none';
-      if(back)back.style.display='inline-block';
+      if(intro)intro.textContent='Renseigne tes informations pour créer ton compte. Tu choisiras ton mot de passe à l’étape suivante.';
+      setVisible(login,true,'block');setVisible(register,true,'block');
+      setVisible(pass,false);setVisible(passLabel,false);setVisible(toggle,false);setVisible(confirm,false);
+      setVisible(forgot,false);setVisible(switchBtn,false);setVisible(back,true,'inline-block');
       if(continueBtn){continueBtn.style.display='block';continueBtn.textContent='Continuer';continueBtn.disabled=false;}
       try{if(typeof accountFlow!=='undefined')accountFlow='registerInfo';if(typeof fillBirthDaySelect==='function')fillBirthDaySelect();}catch(_){}
+      if(pass)pass.value='';
     }else{
       if(title)title.textContent='Se connecter';
-      if(intro)intro.textContent='Entre ton numéro mobile et ton mot de passe pour retrouver ta partie.';
-      if(login)login.style.display='block';
-      if(register)register.style.display='none';
-      if(confirm)confirm.style.display='none';
-      if(forgot)forgot.style.display='inline-block';
-      if(switchBtn)switchBtn.style.display='inline-block';
-      if(back)back.style.display='none';
+      if(intro)intro.textContent='Entre ton numéro mobile ivoirien (+225 01, 05 ou 07) et ton mot de passe pour retrouver ta partie.';
+      setVisible(login,true,'block');setVisible(register,false);setVisible(pass,true,'');setVisible(passLabel,true,'block');setVisible(toggle,true,'');
+      setVisible(confirm,false);setVisible(forgot,true,'inline-block');setVisible(switchBtn,true,'inline-block');setVisible(back,false);
       if(continueBtn){continueBtn.style.display='block';continueBtn.textContent='Se connecter';continueBtn.disabled=false;}
       try{if(typeof accountFlow!=='undefined')accountFlow='login';}catch(_){}
+      if(pass)pass.type='password';
+      if(byId('accountPhone'))byId('accountPhone').readOnly=false;
     }
     showStatus('');
   }
   document.addEventListener('click',function(e){
-    var target=e.target&&e.target.closest?e.target.closest('#startBtn,#homeLoginBtn,#accountSwitchRegister,#accountBack,#accountContinue'):null;
+    var target=e.target&&e.target.closest?e.target.closest('#homeLoginBtn,#accountSwitchRegister,#accountBack,#accountContinue'):null;
     if(!target)return;
     e.preventDefault();e.stopImmediatePropagation();
-    if(target.id==='startBtn'||target.id==='accountSwitchRegister'){openMode('register');return;}
+    if(target.id==='accountSwitchRegister'){openMode('register');return;}
     if(target.id==='homeLoginBtn'||target.id==='accountBack'){openMode('login');return;}
     if(target.id==='accountContinue'){
-      target.disabled=true;
-      showStatus('Initialisation du module de compte…');
-      var attempts=0;
-      var waitForAccount=window.setInterval(function(){
+      target.disabled=true;showStatus('Initialisation du module de compte…');
+      var attempts=0,waitForAccount=window.setInterval(function(){
         attempts++;
         if(typeof window.accountContinue==='function'){
-          window.clearInterval(waitForAccount);
-          target.disabled=false;
-          try{window.accountContinue();}
-          catch(err){showStatus('Erreur du formulaire : '+(err&&err.message||err));}
+          window.clearInterval(waitForAccount);target.disabled=false;
+          try{window.accountContinue();}catch(err){showStatus('Erreur du formulaire : '+(err&&err.message||err));}
           return;
         }
-        if(attempts>=80){
-          window.clearInterval(waitForAccount);
-          target.disabled=false;
-          showStatus('Le module de compte ne démarre pas. Vérifie ta connexion Internet puis actualise la page.');
-        }
+        if(attempts>=80){window.clearInterval(waitForAccount);target.disabled=false;showStatus('Le module de compte ne démarre pas. Actualise la page puis réessaie.');}
       },250);
     }
   },true);
