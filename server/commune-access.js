@@ -167,6 +167,37 @@ function nearestAllowedPosition(position = {}, inset = 80) {
   }
   return { x: best.x, z: best.z, yaw: Number.isFinite(Number(position.yaw)) ? Number(position.yaw) : 0 };
 }
+function parseOSMXml(xml) {
+  if (typeof xml !== 'string' || !xml.includes('<osm')) return [];
+  const elements = [];
+  const parseAttributes = source => {
+    const attrs = {};
+    for (const match of source.matchAll(/([a-zA-Z_:][\\w:.-]*)="([^"]*)"/g)) attrs[match[1]] = match[2];
+    return attrs;
+  };
+  for (const match of xml.matchAll(/<node\\b([^>]*?)\\/>/g)) {
+    const attrs = parseAttributes(match[1]);
+    if (attrs.id && attrs.lat && attrs.lon) elements.push({
+      type: 'node', id: Number(attrs.id), lat: Number(attrs.lat), lon: Number(attrs.lon)
+    });
+  }
+  for (const match of xml.matchAll(/<way\\b([^>]*)>([\\s\\S]*?)<\\/way>/g)) {
+    const attrs = parseAttributes(match[1]);
+    const nodes = [...match[2].matchAll(/<nd\\b([^>]*?)\\/>/g)]
+      .map(item => Number(parseAttributes(item[1]).ref)).filter(Number.isFinite);
+    if (attrs.id && nodes.length) elements.push({ type: 'way', id: Number(attrs.id), nodes });
+  }
+  for (const match of xml.matchAll(/<relation\\b([^>]*)>([\\s\\S]*?)<\\/relation>/g)) {
+    const attrs = parseAttributes(match[1]);
+    const members = [...match[2].matchAll(/<member\\b([^>]*?)\\/>/g)].map(item => {
+      const member = parseAttributes(item[1]);
+      return { type: member.type, ref: Number(member.ref), role: member.role || '' };
+    }).filter(item => item.type && Number.isFinite(item.ref));
+    if (attrs.id) elements.push({ type: 'relation', id: Number(attrs.id), members });
+  }
+  return elements;
+}
+
 async function loadCommuneBoundaries(options = {}) {
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   if (typeof fetchImpl !== 'function') return false;
@@ -196,6 +227,32 @@ async function loadCommuneBoundaries(options = {}) {
     } finally {
       clearTimeout(timeout);
     }
+  }
+  // Repli direct sur l'API OSM : les réponses XML évitent de dépendre d'un miroir Overpass saturé.
+  try {
+    const relationEntries = Object.entries(COMMUNE_RELATIONS);
+    const xmlParts = await Promise.all(relationEntries.map(async ([name, id]) => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), options.osmApiTimeoutMs || 10000);
+      try {
+        const response = await fetchImpl('https://api.openstreetmap.org/api/0.6/relation/' + id + '/full', {
+          method: 'GET',
+          headers: { 'Accept': 'application/xml', 'User-Agent': 'AbidjanLifeOnline/2.0' },
+          signal: controller.signal
+        });
+        if (!response.ok) throw new Error('OSM API HTTP ' + response.status + ' pour ' + name);
+        return await response.text();
+      } finally {
+        clearTimeout(timeout);
+      }
+    }));
+    const elements = xmlParts.flatMap(parseOSMXml);
+    if (setCommuneBoundariesFromElements(elements)) {
+      if (options.silent !== true) console.info('Frontières OSM chargées via l’API relation directe.');
+      return true;
+    }
+  } catch (error) {
+    if (options.silent !== true) console.warn('API OSM directe indisponible :', error.message);
   }
   return false;
 }
