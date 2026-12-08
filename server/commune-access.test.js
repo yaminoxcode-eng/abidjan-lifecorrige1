@@ -23,10 +23,10 @@ function geoNode(id, x, z) {
 function boundaryFixture() {
   const elements = [];
   const addSquare = (relationId, wayId, startNode, x1, z1, x2, z2) => {
-    const coords = [[x1,z1],[x2,z1],[x2,z2],[x1,z2],[x1,z1]];
+    const coords = [[x1,z1],[x2,z1],[x2,z2],[x1,z2]];
     const ids = coords.map((point,i)=>startNode+i);
     coords.forEach((point,i)=>elements.push(geoNode(ids[i],point[0],point[1])));
-    elements.push({type:'way',id:wayId,nodes:ids});
+    elements.push({type:'way',id:wayId,nodes:[...ids,ids[0]]});
     elements.push({type:'relation',id:relationId,members:[{type:'way',ref:wayId,role:'outer'}]});
   };
   addSquare(3308306, 1001, 1, -1000, -1000, 1000, 1000);
