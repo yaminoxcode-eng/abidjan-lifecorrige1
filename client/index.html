@@ -598,6 +598,7 @@ button,input,select{font:inherit}
 
     <div id="accountActions">
     <div id="accountStatus" role="status" aria-live="polite"></div>
+    <div id="accountWakeTimer" role="status" aria-live="off" style="display:none;width:100%;margin:-2px 0 10px;padding:8px 11px;border:1px solid #d5a94e66;border-radius:9px;background:#d5a94e18;color:#ffe0a0;font-size:12px;font-weight:800;text-align:center;font-variant-numeric:tabular-nums;letter-spacing:.3px"></div>
 
     <button class="primary" id="accountContinue" type="button">Se connecter</button>
     <div class="accountSecondaryActions" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
@@ -1186,9 +1187,25 @@ function showAccountStatus(msg, isError){
   status.style.color=isError?'#ffb4a8':'#ffe0a0';
   try{status.scrollIntoView({block:'nearest',behavior:'smooth'});}catch(e){window.__abjErr&&window.__abjErr(e)}
 }
+function startAccountWakeCounter(started){
+  const counter=document.getElementById('accountWakeTimer');
+  if(!counter)return function(){};
+  const format=function(seconds){const m=Math.floor(seconds/60),s=seconds%60;return String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');};
+  counter.style.display='block';
+  const tick=function(){
+    const elapsed=Math.min(90,Math.max(0,Math.floor((Date.now()-started)/1000)));
+    counter.textContent='⏳ Réveil du serveur : '+format(elapsed)+' / 01:30';
+    counter.setAttribute('aria-label','Temps écoulé pendant le réveil du serveur : '+elapsed+' secondes sur 90');
+  };
+  tick();
+  const interval=window.setInterval(tick,1000);
+  return function(){window.clearInterval(interval);counter.style.display='none';counter.textContent='';};
+}
 async function waitForAccountServer(api){
   const started=Date.now();
+  const stopCounter=startAccountWakeCounter(started);
   let attempt=0,lastError=null;
+  showAccountStatus('Désolé pour l’attente : le serveur est en train de se réveiller. Tes identifiants ne sont pas encore envoyés.',false);
   while(Date.now()-started<90000){
     const controller=new AbortController();
     const timeout=setTimeout(()=>controller.abort(),10000);
@@ -1196,18 +1213,21 @@ async function waitForAccountServer(api){
       const response=await fetch(api+'/health?wake='+Date.now(),{method:'GET',cache:'no-store',signal:controller.signal});
       if(response.ok){
         const health=await response.json().catch(()=>({}));
-        if(health.ok===true||health.status==='ok')return true;
+        if(health.ok===true||health.status==='ok'){
+          stopCounter();
+          showAccountStatus('Serveur prêt. Connexion sécurisée en cours…',false);
+          return true;
+        }
         lastError=new Error('Réponse de santé invalide');
       }else lastError=new Error('HTTP '+response.status);
     }catch(error){lastError=error;}
     finally{clearTimeout(timeout);}
     attempt++;
-    const elapsed=Math.round((Date.now()-started)/1000);
-    showAccountStatus('Réveil du serveur… veuillez patienter ('+elapsed+' s / 90 s). Tes identifiants ne sont pas encore envoyés.',false);
     await new Promise(resolve=>setTimeout(resolve,Math.min(5000,1500+attempt*500)));
   }
+  stopCounter();
   console.warn('Le serveur de compte ne s’est pas réveillé en 90 secondes :',lastError);
-  showAccountStatus('Le serveur met trop de temps à démarrer. Aucune connexion ni création de compte n’a été envoyée. Réessaie dans un instant.',true);
+  showAccountStatus('Désolé, le serveur met trop de temps à démarrer. Aucune connexion ni création de compte n’a été envoyée. Réessaie dans un instant.',true);
   return false;
 }
 window.accountContinue = async function accountContinue(){
