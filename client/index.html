@@ -1286,7 +1286,8 @@ window.accountContinue = async function accountContinue(){
     }else if(data.player?.position&&(Math.abs(Number(data.player.position.x)||0)>0.01||Math.abs(Number(data.player.position.z)||0)>0.01)){
       safeSet(__accountSaveKey,JSON.stringify({worldPosition:data.player.position}));
     }
-    activateGameAccount(phone);
+    window.__ABJ_NEW_ACCOUNT_CREATED=false;
+    await activateGameAccount(phone);
     return;
   }
 
@@ -1363,7 +1364,7 @@ window.accountContinue = async function accountContinue(){
     if(!response||!response.ok){showAccountStatus(data&&data.error||'Création du compte impossible sur le serveur.',true);return;}
     if(!data||!data.token){showAccountStatus('Le serveur n’a pas confirmé la session. Essaie de te connecter avec les mêmes identifiants.',true);return;}
     accounts[phone]={email:email||'',passwordHash:await passwordDigest(pass),createdAt:new Date().toISOString(),isCreator:false,security:{}};
-    writeGameAccounts(accounts);safeSet('abj-online-token:'+phone,data.token);await activateGameAccount(phone);return;
+    writeGameAccounts(accounts);safeSet('abj-online-token:'+phone,data.token);window.__ABJ_NEW_ACCOUNT_CREATED=true;try{await activateGameAccount(phone);}finally{window.__ABJ_NEW_ACCOUNT_CREATED=false;}return;
   }
 
   if(accountFlow==='recover'){
@@ -1464,12 +1465,25 @@ async function activateGameAccount(phone){
     try{await window.ABJ_WAIT_FOR_THREE();init();animate();}
     catch(err){const box=document.getElementById('errorBox');box.style.display='block';box.textContent='ERREUR INIT: '+err.message;console.error(err);}
   } else {
-    safeSet('abj-tutorial-pending:'+canonical,'1');
-    try{openCharacterCreator();}
-    catch(err){
-      console.error(err);
-      const o=document.getElementById('accountOverlay'); if(o){o.classList.add('open');o.style.display='flex';}
-      showAccountStatus('Compte créé, mais la création de personnage a échoué : '+(err&&err.message?err.message:String(err)), true);
+    const home=document.getElementById('startScreen');if(home)home.style.display='none';
+    if(window.__ABJ_NEW_ACCOUNT_CREATED){
+      safeSet('abj-tutorial-pending:'+canonical,'1');
+      try{openCharacterCreator();}
+      catch(err){
+        console.error(err);
+        const o=document.getElementById('accountOverlay'); if(o){o.classList.add('open');o.style.display='flex';}
+        showAccountStatus('Compte créé, mais la création de personnage a échoué : '+(err&&err.message?err.message:String(err)), true);
+      }
+    }else{
+      // Compte déjà existant sans sauvegarde locale/serveur exploitable : démarrer
+      // une partie neuve plutôt que de laisser le joueur revenir à la page d'accueil.
+      const account=findGameAccount(readGameAccounts(),canonical)||{},profile=account.profile||{};
+      lifeState.playerProfile={name:String(profile.pseudo||profile.firstName||'Mon personnage').slice(0,24),gender:'homme',skin:0x7a4a24,hair:0x17120f,shirt:0xe74c3c,pants:0x2c3e50,bodyType:'standard',hairstyle:'court',outfit:'urbain'};
+      if(isCreatorAccount(canonical))applyCreatorPrivileges();
+      const status=document.getElementById('mapStatus');if(status)status.textContent='Préparation de ta nouvelle partie…';
+      gameStarted=true;
+      try{await window.ABJ_WAIT_FOR_THREE();init();animate();saveLifeProgress(false);}
+      catch(err){const box=document.getElementById('errorBox');if(box){box.style.display='block';box.textContent='ERREUR INIT: '+err.message;}console.error('Démarrage de la partie impossible :',err);}
     }
   }
 }
