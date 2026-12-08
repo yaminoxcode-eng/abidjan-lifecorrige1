@@ -479,7 +479,7 @@ button,input,select{font:inherit}
         <div class="abj-live-strip"><span class="abj-live-dot"></span><strong id="abjHomePlayerCount">—</strong><span>joueurs en ville maintenant</span></div>
         <div class="abj-home-worldline"><span>🕒 <strong id="abjHomeWorldClock">08:00</strong> <small>(heure du jeu)</small></span><span class="abj-world-place">à Abidjan · 🪩 Maison B · Angré, Cocody : ouvert</span></div>
         <div class="abj-home-actions">
-          <button id="startBtn"><span>▶ Commencer ma vie</span><b>↗</b></button>
+          <button id="startBtn" type="button" onclick="openAccountGate();openRegisterFlow();"><span>▶ Commencer ma vie</span><b>↗</b></button>
           <button id="homeLoginBtn" type="button">Se connecter</button>
           <button id="abjInstallApp" type="button">Installer le jeu</button>
         </div>
@@ -1507,7 +1507,7 @@ function launchGameFromCreator(){
   try{init();animate();saveLifeProgress(false);}
   catch(err){const box=document.getElementById('errorBox');box.style.display='block';box.textContent='ERREUR INIT: '+err.message;console.error(err);}
 }
-document.getElementById('startBtn').addEventListener('click',function(){openAccountGate();openRegisterFlow();});
+// Le bouton ouvre directement le parcours d'inscription depuis son attribut onclick.
 document.getElementById('homeLoginBtn').addEventListener('click',openAccountGate);
 document.getElementById('creatorStart').addEventListener('click',launchGameFromCreator);
 document.getElementById('creatorStart').addEventListener('click',stopIdentityPreview,true);
