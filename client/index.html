@@ -8323,7 +8323,7 @@ window.ABJ_ONLINE_SERVER = window.ABJ_ONLINE_SERVER || 'https://abidjan-lifecorr
  'use strict';
  const api=()=>window.ABJ_ONLINE_SERVER.replace(/\/$/,'');
  const token=()=>activeGameAccount?safeGet('abj-online-token:'+normalizeIvorianMobile(activeGameAccount)):null;
- let socket=null,lastSend=0,lastFullSync=0,lastNetState=null,remote=new Map();
+ let socket=null,lastSend=0,lastFullSync=0,lastNetState=null,remote=new Map(),connectPending=false;
  const pendingRemotePlayers=new Map();
  function makeRemoteAvatar(data){
   if(typeof scene==='undefined'||!scene||!window.THREE||typeof createCharacter!=='function'){pendingRemotePlayers.set(data.id,data);return null;}
@@ -8384,10 +8384,13 @@ window.ABJ_UPDATE_REMOTE_AVATARS=updateRemoteAvatars;
  setInterval(()=>{if(typeof scene==='undefined'||!scene||!worldReady)return;pendingRemotePlayers.forEach(updateRemote);},700);
  function removeRemote(id){const obj=remote.get(id);if(obj&&typeof scene!=='undefined'&&scene){if(obj.userData.remoteVehicle)scene.remove(obj.userData.remoteVehicle);scene.remove(obj);}remote.delete(id);}
  function connectOnline(){
-  const t=token();if(!t||!window.io||socket?.connected)return;
+  const t=token();if(!t||!window.io||connectPending||(socket&&(socket.connected||socket.active)))return;
+  connectPending=true;
   try{
-   socket=window.io(api(),{transports:['websocket','polling'],auth:{token:t,gameVersion:window.ABJ_BUILD_VERSION}});
-   socket.on('connect',()=>{
+   const thisSocket=window.io(api(),{transports:['websocket','polling'],auth:{token:t,gameVersion:window.ABJ_BUILD_VERSION}});
+   socket=thisSocket;
+   thisSocket.on('connect',()=>{
+    connectPending=false;
     console.info('Abidjan Life multijoueur connecté');
     socket.emit('social:message:history',{},result=>{if(result?.ok)window.dispatchEvent(new CustomEvent('abj-online-message-history',{detail:result.items||[]}));});
     let pending=window.ABJ_PENDING_REMOTE_SAVE;
@@ -8400,7 +8403,7 @@ window.ABJ_UPDATE_REMOTE_AVATARS=updateRemoteAvatars;
      else if(result && !result.ok)console.warn('La synchronisation de progression a échoué.');
     });
    });
-   socket.on('connect_error',e=>console.warn('Connexion multijoueur refusée :',e.message));
+   thisSocket.on('connect_error',e=>{if(socket===thisSocket)connectPending=false;console.warn('Connexion multijoueur refusée :',e.message);});
    socket.on('world:players',list=>(list||[]).forEach(updateRemote));
    socket.on('player:joined',updateRemote);socket.on('player:moved',updateRemote);
    socket.on('social:message',m=>window.dispatchEvent(new CustomEvent('abj-online-message',{detail:m})));
@@ -8418,10 +8421,10 @@ window.ABJ_UPDATE_REMOTE_AVATARS=updateRemoteAvatars;
    socket.on('jobs:contract',contract=>{if(contract&&typeof contract==='object'){lifeState.employmentContract=contract;saveLifeProgress(false);showMessage('💼 Tu as été recruté(e) chez '+(contract.companyName||'une entreprise')+' !');if(typeof renderEmploymentApp==='function'&&document.getElementById('phoneAppContent')?.innerHTML.includes('Emploi'))renderEmploymentApp();}});
    socket.on('jobs:company:update',data=>{if(data&&data.companyId){const co=(lifeState.v19?.companies||[]).find(c=>String(c.id||c.name)===String(data.companyId));if(co){co.employees=Array.isArray(data.employees)?data.employees:[];saveLifeProgress(false);}}});
    socket.on('rentals:property:update',data=>{if(data&&data.assetId){const id=String(data.assetId).replace(/^property:/,'');const p=(lifeState.v19?.properties||[]).find(x=>String(x.id)===id);if(p){p.rentalTenant=data.rentalTenant||null;saveLifeProgress(false);}}});
-   socket.on('session:replaced',()=>{socket.disconnect();showAccountStatus('Ton compte vient d’être connecté sur un autre appareil.',true);});
+   thisSocket.on('session:replaced',()=>{if(socket!==thisSocket)return;thisSocket.disconnect();socket=null;connectPending=false;showAccountStatus('Ton compte vient d’être connecté sur un autre appareil. Si tu n’as ouvert le jeu que sur cet appareil, reconnecte-toi : la session précédente a été remplacée.',true);});
    socket.on('update:available',checkUpdate);
    window.ABJ_GAME_SOCKET=socket;
-  }catch(e){console.warn('Socket.IO indisponible',e);}
+  }catch(e){connectPending=false;console.warn('Socket.IO indisponible',e);}
  }
  async function checkUpdate(){
   try{
@@ -8539,7 +8542,7 @@ window.ABJ_UPDATE_REMOTE_AVATARS=updateRemoteAvatars;
  const downloadedAppMeta={gallery:{name:'Galerie',emoji:'🖼️'},contacts:{name:'Contacts',emoji:'👥'},messages:{name:'Messages',emoji:'💬'},appels:{name:'Appels',emoji:'📞'},offrescreateur:{name:'Offres spéciales',emoji:'🎁'},cheats:{name:'Codes',emoji:'⌨️'},recompenses:{name:'Récompenses',emoji:'🏆'},helicoptere:{name:'Hélicoptère',emoji:'🚁'},yango:{name:'Yango',emoji:'🚕'},achats:{name:'Achats & livraisons',emoji:'🛍️'},finances:{name:'Finances',emoji:'💳'},communication:{name:'Communication',emoji:'💬'},medias:{name:'Médias',emoji:'📸'},viepratique:{name:'Vie pratique',emoji:'🏙️'},monsuccess:{name:'Mon Success',emoji:'🏆'},immoabj:{name:'Immo ABJ',emoji:'🏘️'},proemploi:{name:'Pro Emploi',emoji:'🧰'},inventaire:{name:'Inventaire',emoji:'🎒'},afgamer:{name:'AF GAMER CI',emoji:'🎮'},google:{name:'Recherche',emoji:'🔎'}};
  function restoreDownloadedPhoneApps(){const host=document.getElementById('phoneApps');if(!host)return;const ids=lifeState&&lifeState.v19&&Array.isArray(lifeState.v19.installedApps)?lifeState.v19.installedApps:[];ids.forEach(id=>{const a=downloadedAppMeta[id];if(!a||host.querySelector('[data-app="'+id+'"]'))return;let target=host.querySelector('.phoneAppsPage:last-child');if(!target||target.querySelectorAll('.phoneApp').length>=9){target=document.createElement('div');target.className='phoneAppsPage';host.appendChild(target);}const b=document.createElement('button');b.className='phoneApp';b.dataset.app=id;b.innerHTML='<span>'+a.emoji+'</span><b>'+a.name+'</b>';b.addEventListener('click',()=>openPhoneApp(id));target.appendChild(b);});}
  const activateBeforePhoneRestore=activateGameAccount;
- activateGameAccount=async function(phone){await activateBeforePhoneRestore(phone);const creatorBadge=document.getElementById('creatorTitleBadge');if(creatorBadge)creatorBadge.style.display=(typeof isCreatorAccount==='function'&&isCreatorAccount(activeGameAccount))?'inline-flex':'none';if(lifeState){lifeState.v19=lifeState.v19||{};lifeState.v19.installedApps=Array.isArray(lifeState.v19.installedApps)?lifeState.v19.installedApps:[];['gallery','contacts','messages','appels','offrescreateur','cheats','recompenses'].forEach(id=>{if(!lifeState.v19.installedApps.includes(id))lifeState.v19.installedApps.push(id);});if(creatorRoleVerified&&!lifeState.v19.installedApps.includes('recompenses'))lifeState.v19.installedApps.push('recompenses');if(creatorRoleVerified&&!lifeState.v19.installedApps.includes('helicoptere'))lifeState.v19.installedApps.push('helicoptere');saveLifeProgress(false);}setTimeout(()=>{restoreDownloadedPhoneApps();window.ABJ_CONNECT_ONLINE&&window.ABJ_CONNECT_ONLINE();},350);};
+ activateGameAccount=async function(phone){await activateBeforePhoneRestore(phone);const creatorBadge=document.getElementById('creatorTitleBadge');if(creatorBadge)creatorBadge.style.display=(typeof isCreatorAccount==='function'&&isCreatorAccount(activeGameAccount))?'inline-flex':'none';if(lifeState){lifeState.v19=lifeState.v19||{};lifeState.v19.installedApps=Array.isArray(lifeState.v19.installedApps)?lifeState.v19.installedApps:[];['gallery','contacts','messages','appels','offrescreateur','cheats','recompenses'].forEach(id=>{if(!lifeState.v19.installedApps.includes(id))lifeState.v19.installedApps.push(id);});if(creatorRoleVerified&&!lifeState.v19.installedApps.includes('recompenses'))lifeState.v19.installedApps.push('recompenses');if(creatorRoleVerified&&!lifeState.v19.installedApps.includes('helicoptere'))lifeState.v19.installedApps.push('helicoptere');saveLifeProgress(false);}setTimeout(()=>{restoreDownloadedPhoneApps();},350);};
  window.ABJ_RESTORE_PHONE_APPS=restoreDownloadedPhoneApps;
  const countBtn=document.createElement('button');countBtn.id='abjOnlineCount';countBtn.type='button';countBtn.innerHTML='👥 <b id="abjOnlineNumber">0</b>';
  countBtn.style.cssText='display:none;position:relative;z-index:2;margin-left:auto;padding:6px 9px;border:1px solid #f0d18d;border-radius:18px;background:#081827;color:#fff;font:700 12px system-ui;cursor:pointer;box-shadow:0 2px 8px #0008';
