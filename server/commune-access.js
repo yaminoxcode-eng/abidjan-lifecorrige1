@@ -171,17 +171,20 @@ async function loadCommuneBoundaries(options = {}) {
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   if (typeof fetchImpl !== 'function') return false;
   const endpoints = options.endpoints || [
+    'https://overpass.nchc.org.tw/api/interpreter',
+    'https://overpass.private.coffee/api/interpreter',
     'https://overpass-api.de/api/interpreter',
-    'https://overpass.kumi.systems/api/interpreter'
+    'https://overpass.kumi.systems/api/interpreter',
+    'https://overpass.openstreetmap.ru/api/interpreter'
   ];
   const query = '[out:json][timeout:25];relation(id:3377835,3308306);out body;>;out skel qt;';
   for (const endpoint of endpoints) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), options.timeoutMs || 12000);
+    const timeout = setTimeout(() => controller.abort(), options.timeoutMs || 6500);
     try {
       const response = await fetchImpl(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8', 'Accept': 'application/json', 'User-Agent': 'AbidjanLifeOnline/2.0' },
         body: 'data=' + encodeURIComponent(query),
         signal: controller.signal
       });
