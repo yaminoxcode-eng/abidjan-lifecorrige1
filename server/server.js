@@ -22,7 +22,7 @@ function isAllowedClientOrigin(origin) {
     const url = new URL(origin);
     return url.protocol === 'https:' &&
       (url.hostname === 'abidjan-life.pages.dev' ||
-       /^[a-z0-9-]+\\.abidjan-life\\.pages\\.dev$/i.test(url.hostname));
+       /^[a-z0-9-]+\.abidjan-life\.pages\.dev$/i.test(url.hostname));
   } catch {
     return false;
   }
