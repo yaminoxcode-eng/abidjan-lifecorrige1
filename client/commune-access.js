@@ -107,8 +107,11 @@
     try{return typeof isCreatorAccount==='function'&&isCreatorAccount(activeGameAccount);}
     catch(_){return false;}
   }
+  function isOpenWorld(x,z) {
+    return !!communeAt(Number(x),Number(z));
+  }
   function isAllowed(x,z) {
-    return isCreator()||!!communeAt(Number(x),Number(z));
+    return isCreator()||isOpenWorld(x,z);
   }
   function polygonCentroid(ring) {
     const pts=ring.slice(0,-1);
@@ -161,19 +164,21 @@
       if(typeof showMessage==='function')showMessage(message||'🔒 Zone verrouillée. Seuls Le Plateau et Adjamé sont accessibles.');
     }
   }
-  function pathAllowed(points) {
+  function pathInside(points,check) {
     if(!Array.isArray(points)||points.length<2)return false;
     for(let i=1;i<points.length;i++){
       const a=points[i-1],b=points[i];
-      if(!a||!b||!isAllowed(a.x,a.z)||!isAllowed(b.x,b.z))return false;
+      if(!a||!b||!check(a.x,a.z)||!check(b.x,b.z))return false;
       const distance=Math.hypot(b.x-a.x,b.z-a.z),steps=Math.max(1,Math.ceil(distance/20));
       for(let j=1;j<steps;j++){
         const t=j/steps;
-        if(!isAllowed(a.x+(b.x-a.x)*t,a.z+(b.z-a.z)*t))return false;
+        if(!check(a.x+(b.x-a.x)*t,a.z+(b.z-a.z)*t))return false;
       }
     }
     return true;
   }
+  function pathAllowed(points){return pathInside(points,isAllowed);}
+  function pathInsideOpenWorld(points){return pathInside(points,isOpenWorld);}
   function filterWays(ways,nodes,kind) {
     if(!Array.isArray(ways)||!nodes)return [];
     return ways.filter(way=>{
@@ -187,7 +192,7 @@
         return true;
       }
       const center=pts.reduce((v,p)=>({x:v.x+p.x/pts.length,z:v.z+p.z/pts.length}),{x:0,z:0});
-      return isAllowed(center.x,center.z);
+      return isOpenWorld(center.x,center.z);
     });
   }
   function filterInPlace(array,predicate) {
@@ -205,7 +210,7 @@
     if(!Array.isArray(array))return;
     for(let i=array.length-1;i>=startIndex;i--){
       const entity=array[i],p=entity&&entity.position;
-      if(!p||!isAllowed(p.x,p.z)){
+      if(!p||!isOpenWorld(p.x,p.z)){
         if(entity&&typeof scene!=='undefined'&&scene)scene.remove(entity);
         array.splice(i,1);
       }
@@ -276,18 +281,18 @@
   wrap('buildOSMNodePlaces',(original,ctx,args)=>{
     args[0]=(args[0]||[]).filter(e=>{
       const p=e&&e.type==='node'&&args[1]&&args[1].get(e.id);
-      return p&&isAllowed(p.x,p.z);
+      return p&&isOpenWorld(p.x,p.z);
     });
     return original.apply(ctx,args);
   });
   wrap('buildOSMTransitRoutes',(original,ctx,args)=>{
     const result=original.apply(ctx,args);
-    if(typeof osmTransitRoutes!=='undefined')filterInPlace(osmTransitRoutes,r=>r&&Array.isArray(r.points)&&pathAllowed(r.points));
+    if(typeof osmTransitRoutes!=='undefined')filterInPlace(osmTransitRoutes,r=>r&&Array.isArray(r.points)&&pathInsideOpenWorld(r.points));
     if(typeof transportStops!=='undefined')filterInPlace(transportStops,s=>s&&isAllowed(s.x,s.z));
     return result;
   });
   wrap('buildTrafficGraph',(original,ctx,args)=>{
-    filterInPlace(osmRoadSegments,s=>s&&s.a&&s.b&&isAllowed(s.a.x,s.a.z)&&isAllowed(s.b.x,s.b.z)&&isAllowed((s.a.x+s.b.x)/2,(s.a.z+s.b.z)/2));
+    filterInPlace(osmRoadSegments,s=>s&&s.a&&s.b&&isOpenWorld(s.a.x,s.a.z)&&isOpenWorld(s.b.x,s.b.z)&&isOpenWorld((s.a.x+s.b.x)/2,(s.a.z+s.b.z)/2));
     filterInPlace(trafficRoadSegments,s=>s&&s.a&&s.b&&isAllowed(s.a.x,s.a.z)&&isAllowed(s.b.x,s.b.z)&&isAllowed((s.a.x+s.b.x)/2,(s.a.z+s.b.z)/2));
     return original.apply(ctx,args);
   });
@@ -309,6 +314,20 @@
     removeInvalidNewEntities(vehicles,start);
     return result;
   });
+  // Les constructions différées peuvent aussi créer des PNJ, véhicules, portes ou lieux.
+  for(const name of ['buildMunicipalOffices','createDrivingSchools','createTransitDepots','createFuelStationsAndRepairGarages','createAbidjanAirport','createLandAndRentalParcels']){
+    wrap(name,(original,ctx,args)=>{
+      const npcStart=Array.isArray(npcs)?npcs.length:0;
+      const vehicleStart=Array.isArray(vehicles)?vehicles.length:0;
+      const result=original.apply(ctx,args);
+      removeInvalidNewEntities(npcs,npcStart);
+      removeInvalidNewEntities(vehicles,vehicleStart);
+      if(Array.isArray(doors))filterInPlace(doors,d=>d&&isOpenWorld(d.x,d.z));
+      if(Array.isArray(poi))filterInPlace(poi,p=>p&&isOpenWorld(p.x,p.z));
+      if(Array.isArray(transportStops))filterInPlace(transportStops,s=>s&&isOpenWorld(s.x,s.z));
+      return result;
+    });
+  }
   wrap('updateNPCs',(original,ctx,args)=>{
     const before=new Map((npcs||[]).map(n=>[n,{x:n.position.x,y:n.position.y,z:n.position.z}]));
     const result=original.apply(ctx,args);
@@ -412,6 +431,7 @@
     isAllowed:(x,z)=>isAllowed(x,z),
     communeAt:(x,z)=>communeAt(x,z),
     pathAllowed,
+    pathInsideOpenWorld,
     get boundariesLoaded(){return boundaries.size===2;}
   });
   console.info('Accès communes V2 : frontières OSM, population et circulation limitées au Plateau et à Adjamé.');
