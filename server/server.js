@@ -26,7 +26,7 @@ function isAllowedClientOrigin(origin) {
     const host = parsed.hostname.toLowerCase();
     if (host === 'abidjan-life.pages.dev' || host.endsWith('.abidjan-life.pages.dev')) return true;
     if (host === 'abidjan-life.vercel.app') return true;
-    if (/^abidjan-life-(?:git-[a-z0-9-]+|[a-z0-9]+)-af-gamer-ci\\.vercel\\.app$/.test(host)) return true;
+    if (/^abidjan-life-(?:git-[a-z0-9-]+|[a-z0-9]+)-af-gamer-ci\.vercel\.app$/.test(host)) return true;
     return false;
   } catch (_) {
     return false;
