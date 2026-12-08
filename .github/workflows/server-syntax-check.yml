@@ -9,6 +9,7 @@ on:
   pull_request:
     branches:
       - main
+      - feature/persistent-life-systems-v150
       - refonte/complete-game-v2-integrated
 
 jobs:
