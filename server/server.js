@@ -8,6 +8,7 @@ const jwt = require('jsonwebtoken');
 const { Server } = require('socket.io');
 const crypto = require('crypto');
 const { multiplayerZone, multiplayerZoneRooms } = require('./spatial-zones');
+const { isAllowedPosition, nearestAllowedPosition } = require('./commune-access');
 const { COMMUNES, normalizeIdentity, calculateAge } = require('./account-identity');
 const { registerPlayerSystems } = require('./player-systems');
 
@@ -1175,6 +1176,15 @@ app.get('/api/players', (_req, res) => {
 });
 io.on('connection', (socket) => {
   const account = accounts.get(socket.phone);
+  if (!isAllowedPosition(account.position, isCreatorPhone(socket.phone))) {
+    account.position = nearestAllowedPosition(account.position);
+    if (account.save && typeof account.save === 'object') {
+      account.save = { ...account.save, worldPosition: account.position, position: account.position };
+    }
+    if (persistentStorageEnabled) {
+      persistAccount(account).catch(error => console.error('Échec correction de position hors zone:', error.message));
+    }
+  }
 
   // Un même compte ne peut pas contrôler deux avatars simultanément.
   for (const [id, p] of activePlayers) {
@@ -1384,6 +1394,10 @@ io.on('connection', (socket) => {
       Math.abs(pos.x) <= 25000 &&
       Math.abs(pos.z) <= 25000
     ) {
+      if (!isAllowedPosition(pos, isCreatorPhone(socket.phone))) {
+        socket.emit('player:access:denied', { allowedCommunes: ['Le Plateau', 'Adjamé'], message: 'Cette commune n’est pas encore accessible.' });
+        return;
+      }
       const previousPosition=state.position||{x:pos.x,z:pos.z};
       const travelled=Math.hypot(pos.x-(Number(previousPosition.x)||0),pos.z-(Number(previousPosition.z)||0));
       if(!payload.vehicle&&travelled>0.03&&travelled<10){
@@ -1679,12 +1693,18 @@ io.on('connection', (socket) => {
       typeof save === 'object' &&
       JSON.stringify(save).length < 2000000
     ) {
+      const requestedPosition = save.worldPosition || save.position;
+      if (requestedPosition && Number.isFinite(requestedPosition.x) && Number.isFinite(requestedPosition.z) &&
+          !isAllowedPosition(requestedPosition, isCreatorPhone(socket.phone))) {
+        if (typeof ack === 'function') ack({ ok: false, error: 'Sauvegarde refusée : commune non autorisée.' });
+        return;
+      }
       const previousSave = account.save;
       const previousPosition = account.position;
       const previousProfile = account.profile;
       const previousNeeds = account.needs;
       account.save = save;
-      const savedPosition = save.worldPosition || save.position;
+      const savedPosition = requestedPosition;
       if (savedPosition && Number.isFinite(savedPosition.x) && Number.isFinite(savedPosition.z) &&
           Math.abs(savedPosition.x) <= 25000 && Math.abs(savedPosition.z) <= 25000) {
         account.position = state.position = {
