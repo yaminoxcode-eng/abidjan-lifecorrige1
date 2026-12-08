@@ -8,7 +8,7 @@ const jwt = require('jsonwebtoken');
 const { Server } = require('socket.io');
 const crypto = require('crypto');
 const { multiplayerZone, multiplayerZoneRooms } = require('./spatial-zones');
-const { isAllowedPosition, nearestAllowedPosition, loadCommuneBoundaries, getBoundaryStatus } = require('./commune-access');
+const { isAllowedPosition, nearestAllowedPosition, loadCommuneBoundaries, getBoundaryStatus, getCommuneBoundaries } = require('./commune-access');
 const { COMMUNES, normalizeIdentity, calculateAge } = require('./account-identity');
 const { registerPlayerSystems } = require('./player-systems');
 
@@ -366,6 +366,15 @@ app.get('/', (_req, res) => res.json({
   storage: persistentStorageEnabled ? 'supabase' : 'memory-only'
 }));
 
+app.get('/api/world/commune-boundaries', (req, res) => {
+  const status = getBoundaryStatus();
+  const boundaries = getCommuneBoundaries();
+  if (!status.loaded || Object.keys(boundaries).length !== 2) {
+    return res.status(503).json({ ok: false, message: 'Frontières des communes momentanément indisponibles.' });
+  }
+  res.set('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
+  return res.json({ ok: true, source: status.source, boundaries });
+});
 app.get('/health', (_req, res) => res.status(200).json({
   ok: true,
   players: activePlayers.size,

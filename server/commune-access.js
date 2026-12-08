@@ -256,6 +256,15 @@ async function loadCommuneBoundaries(options = {}) {
   }
   return false;
 }
+function getCommuneBoundaries() {
+  const result = {};
+  for (const [name, polygon] of boundaries) result[name] = {
+    relationId: polygon.relationId,
+    outer: polygon.outer.map(ring => ring.map(point => ({ x: point.x, z: point.z }))),
+    inner: polygon.inner.map(ring => ring.map(point => ({ x: point.x, z: point.z })))
+  };
+  return result;
+}
 function getBoundaryStatus() {
   return { source: boundarySource, loaded: boundaries.size === ALLOWED_COMMUNES.length, communes: [...boundaries.keys()] };
 }
@@ -271,5 +280,6 @@ module.exports = {
   clearCommuneBoundaries,
   loadCommuneBoundaries,
   parseOSMXml,
+  getCommuneBoundaries,
   getBoundaryStatus
 };

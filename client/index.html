@@ -2360,6 +2360,8 @@ async function abjWriteOSMCache(data){
 
 async function loadAbidjanOSM() {
   const b = ABIDJAN_BBOX;
+  const accessAtStart = window.ABJ_COMMUNE_ACCESS;
+  if(accessAtStart && !accessAtStart.boundariesLoaded) await accessAtStart.loadBoundariesFromServer();
   const hasCommuneBoundaryRelations = payload => {
     const elements = payload && payload.elements;
     return Array.isArray(elements) && [3308306,3377835].every(id =>
@@ -2440,7 +2442,7 @@ async function loadAbidjanOSM() {
   const roadWaysRaw = ways.filter(w => w.tags && w.tags.highway);
   const buildingWaysRaw = ways.filter(w => w.tags && w.tags.building);
   const communeAccess = window.ABJ_COMMUNE_ACCESS;
-  if(communeAccess) communeAccess.setBoundariesFromOSM(data.elements);
+  if(communeAccess && !communeAccess.setBoundariesFromOSM(data.elements)) await communeAccess.loadBoundariesFromServer();
   const roadWays = communeAccess ? communeAccess.filterWays(roadWaysRaw,nodes,'road') : roadWaysRaw;
   const buildingWays = communeAccess ? communeAccess.filterWays(buildingWaysRaw,nodes,'building') : buildingWaysRaw;
   const waterWays = ways.filter(w => w.tags && (w.tags.natural === 'water' || w.tags.waterway === 'riverbank' || w.tags.natural === 'beach' || w.tags.leisure === 'park'));

@@ -68,7 +68,7 @@
     if(!Array.isArray(elements))return false;
     const byId=new Map(elements.filter(e=>e&&e.type==='way').map(e=>[e.id,e]));
     const nodes=new Map(elements.filter(e=>e&&e.type==='node'&&Number.isFinite(e.lat)&&Number.isFinite(e.lon)).map(e=>[e.id,toWorld(e.lat,e.lon)]));
-    let loaded=0;
+    const next=new Map();
     for(const [name,id] of Object.entries(RELATIONS)){
       const relation=elements.find(e=>e&&e.type==='relation'&&Number(e.id)===id);
       if(!relation)continue;
@@ -77,14 +77,41 @@
         outer:stitchRings(relation,byId,nodes,'outer'),
         inner:stitchRings(relation,byId,nodes,'inner')
       };
-      if(polygon.outer.length){boundaries.set(name,polygon);loaded++;}
+      if(polygon.outer.length)next.set(name,polygon);
     }
-    if(loaded===2){
+    if(next.size===2){
+      boundaries.clear();
+      for(const [name,polygon] of next)boundaries.set(name,polygon);
       console.info('Frontières OSM chargées : Plateau et Adjamé.');
       return true;
     }
-    console.warn('Frontières OSM incomplètes ; les limites de secours sont utilisées.',loaded);
+    console.warn('Frontières OSM incomplètes ; les limites déjà vérifiées sont conservées.',next.size);
     return false;
+  }
+  async function loadBoundariesFromServer() {
+    if(boundaries.size===2)return true;
+    const api=String(window.ABJ_ONLINE_SERVER||'https://abidjan-lifecorrige1.onrender.com').replace(/\/$/,'');
+    try{
+      const response=await fetch(api+'/api/world/commune-boundaries',{method:'GET',cache:'force-cache'});
+      if(!response.ok)throw new Error('HTTP '+response.status);
+      const data=await response.json();
+      const entries=Object.entries(data&&data.boundaries||{});
+      if(!data||data.ok!==true||entries.length!==2)return false;
+      const next=new Map();
+      for(const [name,polygon] of entries){
+        if(!ALLOWED.includes(name)||!polygon||!Array.isArray(polygon.outer)||!polygon.outer.length)return false;
+        const cleanRings=rings=>(rings||[]).filter(r=>Array.isArray(r)&&r.length>=4).map(r=>r.map(p=>({x:Number(p.x),z:Number(p.z)})).filter(p=>Number.isFinite(p.x)&&Number.isFinite(p.z)));
+        next.set(name,{relationId:Number(polygon.relationId),outer:cleanRings(polygon.outer),inner:cleanRings(polygon.inner)});
+      }
+      if(next.size!==2)return false;
+      boundaries.clear();
+      for(const [name,polygon] of next)boundaries.set(name,polygon);
+      console.info('Frontières communes synchronisées depuis le serveur.');
+      return true;
+    }catch(error){
+      console.warn('Frontières communes serveur indisponibles :',error.message);
+      return false;
+    }
   }
   function fallbackZoneAt(x,z) {
     if(!Array.isArray(COMMUNE_ZONES))return null;
@@ -427,6 +454,7 @@
   window.ABJ_COMMUNE_ACCESS=Object.freeze({
     allowedCommunes:ALLOWED.slice(),
     setBoundariesFromOSM,
+    loadBoundariesFromServer,
     filterWays,
     isAllowed:(x,z)=>isAllowed(x,z),
     communeAt:(x,z)=>communeAt(x,z),
