@@ -401,6 +401,35 @@ button,input,select{font:inherit}
  #startScreen.abj-home .abj-home-footer{gap:8px;font-size:7px;letter-spacing:.8px;padding-top:9px}
 }
 </style>
+<script>
+/* ABJ_START_BUTTON_CAPTURE_GUARD — placé avant les scripts du jeu pour garantir le clic. */
+(function(){
+  document.addEventListener('click',function(event){
+    const target=event.target;
+    const button=target&&target.closest?target.closest('#startBtn'):null;
+    if(!button)return;
+    event.preventDefault();
+    event.stopPropagation();
+    if(event.stopImmediatePropagation)event.stopImmediatePropagation();
+    const overlay=document.getElementById('accountOverlay');
+    const status=document.getElementById('accountStatus');
+    try{
+      if(typeof window.openAccountGate==='function')window.openAccountGate();
+      else if(typeof openAccountGate==='function')openAccountGate();
+      else throw new Error('Module de compte indisponible');
+      if(typeof window.openRegisterFlow==='function')window.openRegisterFlow();
+      else if(typeof openRegisterFlow==='function')openRegisterFlow();
+      else throw new Error('Formulaire d’inscription indisponible');
+      if(overlay)overlay.classList.add('open');
+      if(status)status.textContent='Renseigne ton numéro mobile ivoirien et les informations demandées pour créer ton compte.';
+    }catch(error){
+      if(overlay)overlay.classList.add('open');
+      if(status)status.textContent='Le formulaire n’a pas pu être initialisé : '+String(error&&error.message||error);
+      console.error('[ABJ] Ouverture inscription impossible',error);
+    }
+  },true);
+})();
+</script>
 </head>
 <body>
 
@@ -479,7 +508,7 @@ button,input,select{font:inherit}
         <div class="abj-live-strip"><span class="abj-live-dot"></span><strong id="abjHomePlayerCount">—</strong><span>joueurs en ville maintenant</span></div>
         <div class="abj-home-worldline"><span>🕒 <strong id="abjHomeWorldClock">08:00</strong> <small>(heure du jeu)</small></span><span class="abj-world-place">à Abidjan · 🪩 Maison B · Angré, Cocody : ouvert</span></div>
         <div class="abj-home-actions">
-          <button id="startBtn"><span>▶ Commencer ma vie</span><b>↗</b></button>
+          <button id="startBtn" type="button" onclick="openAccountGate();openRegisterFlow();"><span>▶ Commencer ma vie</span><b>↗</b></button>
           <button id="homeLoginBtn" type="button">Se connecter</button>
           <button id="abjInstallApp" type="button">Installer le jeu</button>
         </div>
@@ -1157,6 +1186,30 @@ function showAccountStatus(msg, isError){
   status.style.color=isError?'#ffb4a8':'#ffe0a0';
   try{status.scrollIntoView({block:'nearest',behavior:'smooth'});}catch(e){window.__abjErr&&window.__abjErr(e)}
 }
+async function waitForAccountServer(api){
+  const started=Date.now();
+  let attempt=0,lastError=null;
+  while(Date.now()-started<90000){
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),10000);
+    try{
+      const response=await fetch(api+'/health?wake='+Date.now(),{method:'GET',cache:'no-store',signal:controller.signal});
+      if(response.ok){
+        const health=await response.json().catch(()=>({}));
+        if(health.ok===true||health.status==='ok')return true;
+        lastError=new Error('Réponse de santé invalide');
+      }else lastError=new Error('HTTP '+response.status);
+    }catch(error){lastError=error;}
+    finally{clearTimeout(timeout);}
+    attempt++;
+    const elapsed=Math.round((Date.now()-started)/1000);
+    showAccountStatus('Réveil du serveur… veuillez patienter ('+elapsed+' s / 90 s). Tes identifiants ne sont pas encore envoyés.',false);
+    await new Promise(resolve=>setTimeout(resolve,Math.min(5000,1500+attempt*500)));
+  }
+  console.warn('Le serveur de compte ne s’est pas réveillé en 90 secondes :',lastError);
+  showAccountStatus('Le serveur met trop de temps à démarrer. Aucune connexion ni création de compte n’a été envoyée. Réessaie dans un instant.',true);
+  return false;
+}
 window.accountContinue = async function accountContinue(){
   const status=document.getElementById('accountStatus');
   const cont=document.getElementById('accountContinue');
@@ -1170,15 +1223,17 @@ window.accountContinue = async function accountContinue(){
   if(accountFlow==='login'){
     if(!pass){showAccountStatus('Entre ton mot de passe.', true);return;}
     const localAccount=findGameAccount(accounts,phone);
-    const api=window.ABJ_ONLINE_SERVER.replace(/\/$/,'');
+    const api=String(window.ABJ_ONLINE_SERVER||'').replace(/\/$/,'');
+    if(!await waitForAccountServer(api))return;
     let response=null,data={},loginNetworkError=null;
-    for(let attempt=0;attempt<3;attempt++){
+    try{
+      const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),30000);
       try{
-        response=await fetch(api+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,password:pass}),cache:'no-store'});
-        data=await response.json().catch(()=>({}));loginNetworkError=null;break;
-      }catch(error){loginNetworkError=error;if(attempt<2)await new Promise(resolve=>setTimeout(resolve,1000*(attempt+1)));}
-    }
-    if(loginNetworkError){showAccountStatus('Le serveur de connexion est momentanément injoignable. Ton compte et ta sauvegarde ne sont pas modifiés. Réessaie dans quelques instants.',true);return;}
+        response=await fetch(api+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,password:pass}),cache:'no-store',signal:controller.signal});
+        data=await response.json().catch(()=>({}));
+      }finally{clearTimeout(timeout);}
+    }catch(error){loginNetworkError=error;}
+    if(loginNetworkError){showAccountStatus('La réponse du serveur de connexion a été interrompue. Aucune nouvelle tentative automatique n’est envoyée. Vérifie ta connexion puis réessaie avec les mêmes identifiants.',true);return;}
 
     if(!response.ok && response.status===401 && localAccount){
       const legacyHash=await passwordDigest(pass);
@@ -1251,7 +1306,8 @@ window.accountContinue = async function accountContinue(){
     const confirm=document.getElementById('accountPasswordConfirm').value;
     if(pass!==confirm){showAccountStatus('Les deux mots de passe ne correspondent pas.',true);return;}
     const api=String(window.ABJ_ONLINE_SERVER||'').replace(/\/$/,'');
-    let response,data,registrationError=null;
+    if(!await waitForAccountServer(api))return;
+    let response=null,data={},registrationError=null;
     const registerBody=JSON.stringify({phone,password:pass,email,
       firstName:document.getElementById('accountFirstName').value.trim(),
       lastName:document.getElementById('accountLastName').value.trim(),
@@ -1260,31 +1316,33 @@ window.accountContinue = async function accountContinue(){
       birthDate:document.getElementById('accountBirthDate').value,
       birthPlace:document.getElementById('accountBirthPlace').value
     });
-    // Render peut mettre quelques secondes à réveiller son serveur gratuit.
-    // On retente les erreurs réseau et 502/503/504 avant d'abandonner l'inscription.
-    for(let attempt=0;attempt<3;attempt++){
+    // Une seule création est envoyée après confirmation du réveil du serveur.
+    try{
+      const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),30000);
       try{
-        response=await fetch(api+'/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:registerBody,cache:'no-store'});
+        response=await fetch(api+'/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:registerBody,cache:'no-store',signal:controller.signal});
         data=await response.json().catch(()=>({}));
-        registrationError=null;
-        if([502,503,504].includes(response.status)&&attempt<2){
-          await new Promise(resolve=>setTimeout(resolve,1000*(attempt+1)));
-          continue;
-        }
-        break;
-      }catch(error){
-        registrationError=error;
-        if(attempt<2)await new Promise(resolve=>setTimeout(resolve,1200*(attempt+1)));
-      }
-    }
+      }finally{clearTimeout(timeout);}
+    }catch(error){registrationError=error;}
     if(registrationError){
-      console.warn('Réponse de création de compte interrompue après plusieurs tentatives, vérification de la session…',registrationError);
-      try{response=await fetch(api+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,password:pass}),cache:'no-store'});data=await response.json().catch(()=>({}));}
-      catch(verificationError){console.error('Connexion après création interrompue:',verificationError);showAccountStatus('Le serveur ne répond pas encore. Attends quelques secondes puis réessaie avec les mêmes identifiants.',true);return;}
+      console.warn('Réponse de création interrompue ; vérification par connexion sans renvoyer l’inscription.',registrationError);
+      try{
+        const checkController=new AbortController(),checkTimeout=setTimeout(()=>checkController.abort(),30000);
+        try{
+          response=await fetch(api+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,password:pass}),cache:'no-store',signal:checkController.signal});
+          data=await response.json().catch(()=>({}));
+        }finally{clearTimeout(checkTimeout);}
+      }catch(verificationError){
+        console.error('Vérification de création indisponible:',verificationError);
+        showAccountStatus('La réponse de création est incertaine. Ne recrée pas le compte : attends un instant puis essaie « Se connecter » avec les mêmes identifiants.',true);
+        return;
+      }
     }else if(response&&response.status===409){
-      // La première réponse a pu se perdre après la création : on tente la connexion.
-      try{const loginResponse=await fetch(api+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,password:pass}),cache:'no-store'});const loginData=await loginResponse.json().catch(()=>({}));if(loginResponse.ok&&loginData.token){response=loginResponse;data=loginData;}}
-      catch(loginError){console.warn('Vérification du compte déjà créé indisponible:',loginError);}
+      try{
+        const loginResponse=await fetch(api+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,password:pass}),cache:'no-store'});
+        const loginData=await loginResponse.json().catch(()=>({}));
+        if(loginResponse.ok&&loginData.token){response=loginResponse;data=loginData;}
+      }catch(loginError){console.warn('Vérification du compte déjà créé indisponible:',loginError);}
     }
     if(!response||!response.ok){showAccountStatus(data&&data.error||'Création du compte impossible sur le serveur.',true);return;}
     if(!data||!data.token){showAccountStatus('Le serveur n’a pas confirmé la session. Essaie de te connecter avec les mêmes identifiants.',true);return;}
@@ -1617,7 +1675,6 @@ async function launchGameFromCreator(){
   try{await window.ABJ_WAIT_FOR_THREE();init();animate();saveLifeProgress(false);}
   catch(err){const box=document.getElementById('errorBox');box.style.display='block';box.textContent='ERREUR INIT: '+err.message;console.error(err);}
 }
-document.getElementById('startBtn').addEventListener('click',function(){openAccountGate();openRegisterFlow();});
 document.getElementById('homeLoginBtn').addEventListener('click',openAccountGate);
 
 /* ABJ HOTFIX 2026-11-27 : délégation fiable des actions de démarrage et de compte.
@@ -2303,7 +2360,13 @@ async function abjWriteOSMCache(data){
 
 async function loadAbidjanOSM() {
   const b = ABIDJAN_BBOX;
-  const query = `[out:json][timeout:90];(way[highway](${b.south},${b.west},${b.north},${b.east});way[building](${b.south},${b.west},${b.north},${b.east});way[natural=water](${b.south},${b.west},${b.north},${b.east});way[waterway=riverbank](${b.south},${b.west},${b.north},${b.east});way[natural=beach](${b.south},${b.west},${b.north},${b.east});way[leisure=park](${b.south},${b.west},${b.north},${b.east});relation[natural=water](${b.south},${b.west},${b.north},${b.east});relation[waterway=riverbank](${b.south},${b.west},${b.north},${b.east});node[shop](${b.south},${b.west},${b.north},${b.east});node[amenity](${b.south},${b.west},${b.north},${b.east});node[office](${b.south},${b.west},${b.north},${b.east});node[tourism](${b.south},${b.west},${b.north},${b.east});node[public_transport](${b.south},${b.west},${b.north},${b.east});node[highway=bus_stop](${b.south},${b.west},${b.north},${b.east});relation[route=bus](${b.south},${b.west},${b.north},${b.east}););out body;>;out skel qt;`;
+  const hasCommuneBoundaryRelations = payload => {
+    const elements = payload && payload.elements;
+    return Array.isArray(elements) && [3308306,3377835].every(id =>
+      elements.some(e => e && e.type === 'relation' && Number(e.id) === id)
+    );
+  };
+  const query = `[out:json][timeout:90];(way[highway](${b.south},${b.west},${b.north},${b.east});way[building](${b.south},${b.west},${b.north},${b.east});way[natural=water](${b.south},${b.west},${b.north},${b.east});way[waterway=riverbank](${b.south},${b.west},${b.north},${b.east});way[natural=beach](${b.south},${b.west},${b.north},${b.east});way[leisure=park](${b.south},${b.west},${b.north},${b.east});relation[natural=water](${b.south},${b.west},${b.north},${b.east});relation[waterway=riverbank](${b.south},${b.west},${b.north},${b.east});relation(id:3377835,3308306);node[shop](${b.south},${b.west},${b.north},${b.east});node[amenity](${b.south},${b.west},${b.north},${b.east});node[office](${b.south},${b.west},${b.north},${b.east});node[tourism](${b.south},${b.west},${b.north},${b.east});node[public_transport](${b.south},${b.west},${b.north},${b.east});node[highway=bus_stop](${b.south},${b.west},${b.north},${b.east});relation[route=bus](${b.south},${b.west},${b.north},${b.east}););out body;>;out skel qt;`;
   let data = null;
   let loadedFromCache = false;
   // Une copie locale récente évite de retélécharger toute la carte des 13 communes à chaque connexion.
@@ -2312,7 +2375,8 @@ async function loadAbidjanOSM() {
       abjReadOSMCache(),
       new Promise(resolve=>setTimeout(()=>resolve(null),1000))
     ]);
-    if(cached&&cached.data&&Array.isArray(cached.data.elements)&&Date.now()-Number(cached.savedAt||0)<60*24*60*60*1000){
+    const cachedHasCommuneBoundaries=!!(cached&&cached.data&&Array.isArray(cached.data.elements)&&[3308306,3377835].every(id=>cached.data.elements.some(e=>e&&e.type==='relation'&&Number(e.id)===id)));
+    if(cached&&cached.data&&Array.isArray(cached.data.elements)&&cachedHasCommuneBoundaries&&Date.now()-Number(cached.savedAt||0)<60*24*60*60*1000){
       data=cached.data;loadedFromCache=true;
       const status=document.getElementById('mapStatus');if(status)status.textContent='Carte d’Abidjan restaurée depuis le cache local…';
     }
@@ -2337,7 +2401,11 @@ async function loadAbidjanOSM() {
       const backupTimer=setTimeout(()=>backupController.abort(),mobilePerformanceMode?5500:8500);
       const backupRequest=fetch('https://d2ol7oe51mr4n9.cloudfront.net/user_3LVcgmLnYyIgIO5wyenMeyU1qx6/750912a1-208b-4fca-b488-81d5ed214b6e.gz',{cache:'force-cache',signal:backupController.signal})
         .then(response=>{if(!response.ok||typeof DecompressionStream==='undefined')throw new Error('Paquet de secours indisponible');return new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json();})
-        .then(json=>{if(!json||!Array.isArray(json.elements))throw new Error('Paquet de secours vide');return json;})
+        .then(json=>{
+          if(!json||!Array.isArray(json.elements)||!hasCommuneBoundaryRelations(json))throw new Error('Paquet de secours sans frontières de communes');
+          if(!window.ABJ_COMMUNE_ACCESS||!window.ABJ_COMMUNE_ACCESS.setBoundariesFromOSM(json.elements))throw new Error('Frontières OSM incomplètes dans le paquet de secours');
+          return json;
+        })
         .finally(()=>clearTimeout(backupTimer));
       data=await Promise.any([...requests,backupRequest]);
     } catch(e) { console.warn('Serveurs cartographiques mobiles indisponibles rapidement, activation du secours.',e); }
@@ -2358,7 +2426,10 @@ async function loadAbidjanOSM() {
     const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),4000);
     try{
       const backup=await fetch('https://d2ol7oe51mr4n9.cloudfront.net/user_3LVcgmLnYyIgIO5wyenMeyU1qx6/750912a1-208b-4fca-b488-81d5ed214b6e.gz',{cache:'force-cache',signal:controller.signal});
-      if(backup.ok&&typeof DecompressionStream!=='undefined')data=await new Response(backup.body.pipeThrough(new DecompressionStream('gzip'))).json();
+      if(backup.ok&&typeof DecompressionStream!=='undefined'){
+        const backupData=await new Response(backup.body.pipeThrough(new DecompressionStream('gzip'))).json();
+        if(hasCommuneBoundaryRelations(backupData)&&window.ABJ_COMMUNE_ACCESS&&window.ABJ_COMMUNE_ACCESS.setBoundariesFromOSM(backupData.elements))data=backupData;
+      }
     }finally{clearTimeout(timeout);}
   }catch(e){console.warn('Carte locale de secours indisponible',e);}}
   if (!data || !data.elements) throw new Error('Impossible de récupérer les données cartographiques');
@@ -2366,8 +2437,12 @@ async function loadAbidjanOSM() {
   if (!data.elements.some(e => e.type === 'way' && e.tags && (e.tags.highway || e.tags.building))) throw new Error('Les données reçues ne contiennent ni routes ni bâtiments');
   const nodes = new Map(); data.elements.filter(e => e.type === 'node').forEach(n => nodes.set(n.id, geoToWorld(n.lat,n.lon)));
   const ways = data.elements.filter(e => e.type === 'way');
-  const roadWays = ways.filter(w => w.tags && w.tags.highway);
-  const buildingWays = ways.filter(w => w.tags && w.tags.building);
+  const roadWaysRaw = ways.filter(w => w.tags && w.tags.highway);
+  const buildingWaysRaw = ways.filter(w => w.tags && w.tags.building);
+  const communeAccess = window.ABJ_COMMUNE_ACCESS;
+  if(communeAccess) communeAccess.setBoundariesFromOSM(data.elements);
+  const roadWays = communeAccess ? communeAccess.filterWays(roadWaysRaw,nodes,'road') : roadWaysRaw;
+  const buildingWays = communeAccess ? communeAccess.filterWays(buildingWaysRaw,nodes,'building') : buildingWaysRaw;
   const waterWays = ways.filter(w => w.tags && (w.tags.natural === 'water' || w.tags.waterway === 'riverbank' || w.tags.natural === 'beach' || w.tags.leisure === 'park'));
   const waysById=new Map(ways.map(w=>[w.id,w]));
   for(const rel of data.elements.filter(e=>e.type==='relation'&&e.tags&&(e.tags.natural==='water'||e.tags.waterway==='riverbank'))){
@@ -8225,7 +8300,7 @@ const oldOpen=window.openPhoneApp;window.openPhoneApp=function(app){if(app==='ya
 <script>
 // ABIDJAN LIFE — mises à jour et multijoueur.
 window.ABJ_BUILD_VERSION = window.ABJ_BUILD_VERSION || '1.50.0';
-window.ABJ_ONLINE_SERVER = window.ABJ_ONLINE_SERVER || 'https://abidjan-life-v150-preview.onrender.com';
+window.ABJ_ONLINE_SERVER = window.ABJ_ONLINE_SERVER || 'https://abidjan-lifecorrige1.onrender.com';
 (function(){
  'use strict';
  const api=()=>window.ABJ_ONLINE_SERVER.replace(/\/$/,'');
@@ -15751,5 +15826,6 @@ body.abj-world-exploring #lifeClock {display:block!important;visibility:visible!
 })();
 </script>
 
+<script src="./commune-access.js"></script>
 </body>
 </html>

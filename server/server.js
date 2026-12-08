@@ -8,22 +8,27 @@ const jwt = require('jsonwebtoken');
 const { Server } = require('socket.io');
 const crypto = require('crypto');
 const { multiplayerZone, multiplayerZoneRooms } = require('./spatial-zones');
+const { isAllowedPosition, nearestAllowedPosition, loadCommuneBoundaries, getBoundaryStatus } = require('./commune-access');
 const { COMMUNES, normalizeIdentity, calculateAge } = require('./account-identity');
 const { registerPlayerSystems } = require('./player-systems');
 
 const PORT = Number(process.env.PORT || 10000);
-const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(48).toString('hex');
-const CLIENT_ORIGINS = (process.env.CLIENT_ORIGINS || '*').split(',').map(s => s.trim()).filter(Boolean);
-// Autoriser les aperçus Cloudflare Pages du jeu, même lorsque CLIENT_ORIGINS
-// contient encore uniquement l'URL de production. Les autres domaines restent refusés.
+const JWT_SECRET = String(process.env.JWT_SECRET || '').trim();
+if (JWT_SECRET.length < 48) throw new Error('JWT_SECRET absent ou trop court : configure une clé stable de 48 caractères minimum sur Render.');
+const CLIENT_ORIGINS = (process.env.CLIENT_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
+const EXACT_CLIENT_ORIGINS = new Set(CLIENT_ORIGINS.filter(origin => origin !== '*'));
 function isAllowedClientOrigin(origin) {
-  if (!origin || CLIENT_ORIGINS.includes('*') || CLIENT_ORIGINS.includes(origin)) return true;
+  if (!origin) return true;
+  if (EXACT_CLIENT_ORIGINS.has(origin)) return true;
   try {
-    const url = new URL(origin);
-    return url.protocol === 'https:' &&
-      (url.hostname === 'abidjan-life.pages.dev' ||
-       /^[a-z0-9-]+\.abidjan-life\.pages\.dev$/i.test(url.hostname));
-  } catch {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'abidjan-life.pages.dev' || host.endsWith('.abidjan-life.pages.dev')) return true;
+    if (host === 'abidjan-life.vercel.app') return true;
+    if (/^abidjan-life-(?:git-[a-z0-9-]+|[a-z0-9]+)-af-gamer-ci\.vercel\.app$/.test(host)) return true;
+    return false;
+  } catch (_) {
     return false;
   }
 }
@@ -1191,6 +1196,15 @@ app.get('/api/players', (_req, res) => {
 });
 io.on('connection', (socket) => {
   const account = accounts.get(socket.phone);
+  if (!isAllowedPosition(account.position, isCreatorPhone(socket.phone))) {
+    account.position = nearestAllowedPosition(account.position);
+    if (account.save && typeof account.save === 'object') {
+      account.save = { ...account.save, worldPosition: account.position, position: account.position };
+    }
+    if (persistentStorageEnabled) {
+      persistAccount(account).catch(error => console.error('Échec correction de position hors zone:', error.message));
+    }
+  }
 
   // Un même compte ne peut pas contrôler deux avatars simultanément.
   for (const [id, p] of activePlayers) {
@@ -1400,6 +1414,10 @@ io.on('connection', (socket) => {
       Math.abs(pos.x) <= 25000 &&
       Math.abs(pos.z) <= 25000
     ) {
+      if (!isAllowedPosition(pos, isCreatorPhone(socket.phone))) {
+        socket.emit('player:access:denied', { allowedCommunes: ['Le Plateau', 'Adjamé'], message: 'Cette commune n’est pas encore accessible.' });
+        return;
+      }
       const previousPosition=state.position||{x:pos.x,z:pos.z};
       const travelled=Math.hypot(pos.x-(Number(previousPosition.x)||0),pos.z-(Number(previousPosition.z)||0));
       if(!payload.vehicle&&travelled>0.03&&travelled<10){
@@ -1464,11 +1482,20 @@ io.on('connection', (socket) => {
 
     if (payload.vehicle && typeof payload.vehicle === 'object') {
       const v = payload.vehicle;
-      state.vehicle = Number.isFinite(v.x) && Number.isFinite(v.z) ? {
+      if (!Number.isFinite(v.x) || !Number.isFinite(v.z) ||
+          Math.abs(v.x) > 25000 || Math.abs(v.z) > 25000 ||
+          !isAllowedPosition(v, isCreatorPhone(socket.phone))) {
+        socket.emit('player:access:denied', {
+          allowedCommunes: ['Le Plateau', 'Adjamé'],
+          message: 'Véhicule bloqué : les trajets restent dans les communes ouvertes.'
+        });
+        return;
+      }
+      state.vehicle = {
         kind: 'yango', x: v.x, z: v.z,
         yaw: Number.isFinite(v.yaw) ? v.yaw : 0,
         boarded: !!v.boarded, phase: clean(v.phase, 20)
-      } : null;
+      };
     } else state.vehicle = null;
 
     if (payload.worldState && socket.id === worldStateOwner) {
@@ -1695,12 +1722,18 @@ io.on('connection', (socket) => {
       typeof save === 'object' &&
       JSON.stringify(save).length < 2000000
     ) {
+      const requestedPosition = save.worldPosition || save.position;
+      if (requestedPosition && Number.isFinite(requestedPosition.x) && Number.isFinite(requestedPosition.z) &&
+          !isAllowedPosition(requestedPosition, isCreatorPhone(socket.phone))) {
+        if (typeof ack === 'function') ack({ ok: false, error: 'Sauvegarde refusée : commune non autorisée.' });
+        return;
+      }
       const previousSave = account.save;
       const previousPosition = account.position;
       const previousProfile = account.profile;
       const previousNeeds = account.needs;
       account.save = save;
-      const savedPosition = save.worldPosition || save.position;
+      const savedPosition = requestedPosition;
       if (savedPosition && Number.isFinite(savedPosition.x) && Number.isFinite(savedPosition.z) &&
           Math.abs(savedPosition.x) <= 25000 && Math.abs(savedPosition.z) <= 25000) {
         account.position = state.position = {
@@ -1771,7 +1804,11 @@ function clamp(v, min = 0, max = 100) {
 registerPlayerSystems(app, { auth, accounts, supabaseRequest, persistAccount, persistentStorageEnabled });
 
 loadPersistentAccounts()
-  .then(() => loadPersistentWorld())
+  .then(async () => {
+    await Promise.all([loadPersistentWorld(), loadCommuneBoundaries()]);
+    const boundaryStatus = getBoundaryStatus();
+    console.log('Contrôle géographique :', boundaryStatus.source, boundaryStatus.loaded ? 'Plateau + Adjamé' : 'mode de secours');
+  })
   .then(() => {
     server.listen(PORT, '0.0.0.0', () => {
       console.log(`Abidjan Life Online listening on ${PORT}`);
@@ -1779,6 +1816,6 @@ loadPersistentAccounts()
     });
   })
   .catch(error => {
-    console.error('Impossible de charger les comptes Supabase :', error.message);
+    console.error('Initialisation du serveur impossible :', error.message);
     process.exit(1);
   });
