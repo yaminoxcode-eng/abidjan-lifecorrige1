@@ -15476,5 +15476,45 @@ body.abj-world-exploring #lifeClock {display:block!important;visibility:visible!
 })();
 </script>
 
+
+<script>
+/* ABJ_START_BUTTON_CAPTURE_GUARD — déclenchement robuste du parcours d'inscription */
+(function(){
+  function openStartRegistration(event){
+    const target=event.target;
+    const button=target&&target.closest?target.closest('#startBtn'):null;
+    if(!button)return;
+    event.preventDefault();
+    event.stopPropagation();
+    if(typeof event.stopImmediatePropagation==='function')event.stopImmediatePropagation();
+    const overlay=document.getElementById('accountOverlay');
+    const status=document.getElementById('accountStatus');
+    try{
+      if(typeof window.openAccountGate==='function')window.openAccountGate();
+      else if(typeof openAccountGate==='function')openAccountGate();
+      else throw new Error('Module de compte indisponible');
+      if(typeof window.openRegisterFlow==='function')window.openRegisterFlow();
+      else if(typeof openRegisterFlow==='function')openRegisterFlow();
+      else throw new Error('Formulaire d’inscription indisponible');
+      if(overlay)overlay.classList.add('open');
+      if(status)status.textContent='Renseigne ton numéro mobile ivoirien et ton adresse e-mail pour créer ton compte.';
+    }catch(error){
+      if(overlay)overlay.classList.add('open');
+      if(status)status.textContent='Le formulaire n’a pas pu être initialisé : '+String(error&&error.message||error);
+      console.error('[ABJ] Ouverture inscription impossible',error);
+    }
+  }
+  function exposeAccountActions(){
+    try{
+      if(typeof openAccountGate==='function')window.openAccountGate=openAccountGate;
+      if(typeof openRegisterFlow==='function')window.openRegisterFlow=openRegisterFlow;
+    }catch(error){console.error('[ABJ] Exposition du module de compte impossible',error);}
+  }
+  exposeAccountActions();
+  document.addEventListener('click',openStartRegistration,true);
+  window.addEventListener('load',exposeAccountActions,{once:true});
+})();
+</script>
+
 </body>
 </html>
