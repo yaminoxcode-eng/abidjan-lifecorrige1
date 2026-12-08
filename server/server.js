@@ -1482,11 +1482,20 @@ io.on('connection', (socket) => {
 
     if (payload.vehicle && typeof payload.vehicle === 'object') {
       const v = payload.vehicle;
-      state.vehicle = Number.isFinite(v.x) && Number.isFinite(v.z) ? {
+      if (!Number.isFinite(v.x) || !Number.isFinite(v.z) ||
+          Math.abs(v.x) > 25000 || Math.abs(v.z) > 25000 ||
+          !isAllowedPosition(v, isCreatorPhone(socket.phone))) {
+        socket.emit('player:access:denied', {
+          allowedCommunes: ['Le Plateau', 'Adjamé'],
+          message: 'Véhicule bloqué : les trajets restent dans les communes ouvertes.'
+        });
+        return;
+      }
+      state.vehicle = {
         kind: 'yango', x: v.x, z: v.z,
         yaw: Number.isFinite(v.yaw) ? v.yaw : 0,
         boarded: !!v.boarded, phase: clean(v.phase, 20)
-      } : null;
+      };
     } else state.vehicle = null;
 
     if (payload.worldState && socket.id === worldStateOwner) {
